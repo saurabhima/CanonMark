@@ -34,83 +34,89 @@
 
 % -----------------------------------------------------------------------------
 \begin{abstract}
-Generation-time watermarks for code LLMs bias the model towards a keyed ``green'' subset of tokens and detect it with a statistical test. Existing schemes seed and score this bias on the model's raw subword tokens, so routine edits that leave a program unchanged---reformatting, removing comments, renaming variables---also change the evidence the detector relies on. We present \cm, a watermark defined on a \emph{canonical lexeme stream}: a deterministic view of the code in which layout, comments, docstrings and local names are normalised away, and only keywords, operators, built-ins and API names carry the signal. By construction, the detection statistic is \emph{exactly} unchanged by formatting, comment stripping and consistent renaming. Green lists come from a keyed HMAC, which makes the null distribution exactly calibrated, and a small learned switch decides where to embed. On HumanEval with Qwen2.5-Coder-1.5B-Instruct, five keys and paired statistics, \cm{} matches a token-level KGW watermark at statistically indistinguishable Pass@1 on clean code and after each single edit, and is far more detectable after combined edits (AUROC 0.690 vs.\ 0.567, $\Delta = +0.123$ [+0.085, +0.167]; at a stronger setting with identical Pass@1, 0.756 vs.\ 0.611, $\Delta = +0.145$). KGW remains stronger on unedited code at high bias, and LLM paraphrasing removes most of both watermarks (AUROC 0.57 vs.\ 0.61); when the paraphrase is followed by the cheap edits, only \cm{} retains a signal above chance.
+Generation-time watermarks for code LLMs bias decoding towards a keyed ``green'' subset of tokens and detect the bias with a statistical test. Existing schemes seed and score this bias on the model's raw subword tokens, so routine edits that leave a program unchanged, such as reformatting, removing comments and renaming variables, also erase the evidence. We present \cm, a watermark defined on a \emph{canonical lexeme stream}: a deterministic view of the code in which layout, comments, docstrings and local names are normalised away, and only keywords, operators, built-ins and API names carry the signal. The detection statistic is therefore \emph{exactly} unchanged by formatting, comment stripping and consistent renaming. Keyed HMAC green lists make the null distribution exactly calibrated, and a small learned switch decides where to embed. On HumanEval with Qwen2.5-Coder-1.5B-Instruct, using five keys and paired tests at matched Pass@1, \cm{} and a token-level KGW watermark are statistically tied after any single edit. After combined edits \cm{} is significantly more detectable at every matched setting (AUROC $+0.06$ to $+0.15$; e.g.\ 0.756 vs.\ 0.611 at identical Pass@1), while KGW is stronger on unedited code at higher bias. LLM paraphrasing removes most of both watermarks (AUROC 0.57 vs.\ 0.61); followed by the cheap edits, it leaves only \cm{} above chance.
 \end{abstract}
 
 % -----------------------------------------------------------------------------
 \section{Introduction}
 
-Code assistants now write a large share of production and student code, which makes it important to attribute code to the model that produced it, for provenance and licensing as well as academic integrity. Post-hoc detectors that classify code as human- or machine-written perform close to chance on modern models \citep{guo2025codetracer}. Generation-time watermarks are more reliable: at every decoding step, a keyed pseudo-random function splits the vocabulary into a green and a red list, the logits of green tokens are raised by a constant $\delta$, and a one-proportion $z$-test on the share of green tokens detects the watermark later without access to the model \citep{kirchenbauer2023watermark}.
+Code assistants now write a large share of production and student code, so attributing code to the model that produced it matters for provenance, licensing and academic integrity. Post-hoc detectors that classify code as human- or machine-written are close to chance on modern models \citep{guo2025codetracer}. Generation-time watermarks are more reliable. At every decoding step a keyed pseudo-random function splits the vocabulary into green and red tokens, green logits are raised by a constant $\delta$, and a one-proportion $z$-test on the share of green tokens later detects the watermark without the model \citep{kirchenbauer2023watermark}.
 
-Code is a difficult medium for this idea. Many positions admit exactly one valid token, so biasing them breaks syntax, and the few genuinely free positions must be found \citep{lee2024sweet,kim2025stone}. Learned policies such as ACW and CodeTracer \citep{guo2025acw,guo2025codetracer} decide where to watermark and which tokens to favour, and improve the trade-off between detectability and functional correctness. All of these schemes, however, seed their green lists on the preceding \emph{raw subword tokens} and score raw tokens at detection. Running \texttt{black}, deleting comments or renaming a variable changes those tokens while leaving the program unchanged, and detection degrades as a result \citep{suresh2024robust,jin2026gtcw}.
+Code is a hard medium for this idea. Many positions admit exactly one valid token, so biasing them breaks the program, and the few genuinely free positions must be found \citep{lee2024sweet,kim2025stone}. Learned policies such as ACW and CodeTracer \citep{guo2025acw,guo2025codetracer} decide where to watermark and which tokens to favour, and improve the balance between detectability and correctness. All of these schemes, however, seed their green lists on the preceding \emph{raw subword tokens} and score raw tokens at detection. Running \texttt{black}, deleting comments or renaming a variable changes those tokens without changing the program, and detection degrades \citep{suresh2024robust,jin2026gtcw}.
 
-Our starting observation is that this fragility comes from the representation, not the learning: if the watermark is defined on a view of the code that such edits cannot change, robustness to them follows by construction. We make four contributions:
+We argue that this fragility comes from the representation, not from how the watermark is learned. If the watermark is defined on a view of the code that such edits cannot change, robustness to them follows by construction. Our contributions are:
 \begin{itemize}
 \setlength\itemsep{0pt}
-\item \textbf{A canonical lexeme stream} for Python. It removes layout, comments, docstrings and redundant punctuation and alpha-renames local identifiers, so that formatting, comment stripping and renaming leave it \emph{identical}. It is also prefix-stable and resumable, which keeps generation-time and detection-time decisions consistent (\S\ref{sec:canon}).
-\item \textbf{A keyed green function} on canonical contexts, whose null distribution is exactly calibrated for any code written without the key (\S\ref{sec:keyed}).
-\item \textbf{A learned switch and a body-start rule} that decide where to embed, informed by a per-key diagnostic of where the watermark breaks code (\S\ref{sec:switch}).
-\item \textbf{A careful evaluation}: five secret keys, common random numbers across runs, McNemar tests, paired bootstrap confidence intervals and Holm correction, comparing methods at matched functionality rather than at equal bias (\S\ref{sec:setup}).
+\item \textbf{A canonical lexeme stream} for Python. Formatting, comment stripping and local renaming leave it \emph{identical}, and it is prefix-stable and resumable, so decisions made during generation match those made at detection (\S\ref{sec:canon}).
+\item \textbf{A keyed green function} on canonical contexts, whose null distribution is exactly calibrated for code written without the key (\S\ref{sec:keyed}).
+\item \textbf{A learned switch and a body-start rule} that decide where to embed. The rule came from a per-key diagnostic of where the watermark breaks code (\S\ref{sec:switch}).
+\item \textbf{A careful evaluation}: five secret keys, common random numbers across runs, McNemar tests, paired bootstrap confidence intervals with Holm correction, and comparison at \emph{matched functionality} rather than equal bias (\S\ref{sec:setup}).
 \end{itemize}
-At statistically matched Pass@1, \cm{} ties a token-level KGW watermark on clean code and after each single edit, and it is significantly more detectable once the edits are combined (\S\ref{sec:results}). We report its limitations alongside: lower detection than KGW on untouched code at strong bias, limited capacity in short functions, and no guarantee against LLM paraphrasing.
+We find a consistent pattern across all matched settings. A single edit does not separate the two watermarks, combined edits leave only \cm{} clearly detectable, and KGW is stronger on untouched code when the bias is high (\S\ref{sec:results}). An LLM paraphrase defeats both, which is the main limitation of our approach.
 
 % -----------------------------------------------------------------------------
 \section{Background and Related Work}
 \label{sec:related}
 
 \paragraph{Green--red watermarking.}
-\citet{kirchenbauer2023watermark} (KGW) seed a pseudo-random partition of the vocabulary with the previous token and a secret key, add $\delta$ to green logits, and detect with $z = (|s|_G - \gamma T)/\sqrt{T\gamma(1-\gamma)}$, where $T$ tokens are scored, $|s|_G$ of them are green and $\gamma$ is the green fraction.
+\citet{kirchenbauer2023watermark} (KGW) seed a pseudo-random partition of the vocabulary with the previous token and a secret key, add $\delta$ to green logits, and detect with $z = (|s|_G - \gamma T)/\sqrt{T\gamma(1-\gamma)}$, where $T$ tokens are scored, $|s|_G$ of them are green, and $\gamma$ is the green fraction.
 
 \paragraph{Watermarking code.}
-SWEET \citep{lee2024sweet} watermarks only high-entropy tokens, but detection then needs the LLM to recompute entropy. STONE \citep{kim2025stone} watermarks only non-syntax tokens (mostly identifiers), which keeps code correct but puts the signal exactly where renaming removes it. GTCW \citep{jin2026gtcw} restricts the partition to grammar-admissible tokens. ACW \citep{guo2025acw} uses AST transformations offline to train a policy network, and CodeTracer \citep{guo2025codetracer} trains a six-layer policy with GRPO \citep{shao2024grpo}, using execution and detection rewards. SWaRL \citep{javidnia2026swarl} fine-tunes the LLM itself. All of these seed and score raw tokens. The closest work to ours is SynMark \citep{xu2026synmark}, which learns approximately surface-independent ``semantic coordinates'' for routing. Its invariance is learned and approximate, whereas ours is exact and deterministic.
+SWEET \citep{lee2024sweet} watermarks only high-entropy tokens, but its detector needs the LLM to recompute entropy. STONE \citep{kim2025stone} watermarks only non-syntax tokens, mostly identifiers. That keeps code correct but places the signal exactly where renaming removes it. GTCW \citep{jin2026gtcw} restricts the partition to grammar-admissible tokens. ACW \citep{guo2025acw} trains a policy network offline from AST transformations, and CodeTracer \citep{guo2025codetracer} trains a six-layer policy with GRPO \citep{shao2024grpo} using execution and detection rewards. SWaRL \citep{javidnia2026swarl} fine-tunes the LLM itself. All of these seed and score raw tokens. The closest work to ours is SynMark \citep{xu2026synmark}, which routes its multi-bit watermark through learned, approximately surface-independent ``semantic coordinates''. Its invariance is learned and approximate; ours is exact and deterministic.
 
-\paragraph{Post-hoc code watermarks and attacks.}
-Post-hoc schemes rewrite finished code: \citet{choi2026multichannel} embed a 24-bit payload through naming conventions and equivalent code patterns, and RoCoMark \citep{zhang2026rocomark} trains against LLM rewriters. Paraphrasing is a strong attack on text watermarks \citep{krishna2023dipper}, and frequency analysis over many outputs can steal green lists \citep{jovanovic2024stealing}. \cm{} is a generation-time scheme that never rewrites model output. It is exactly robust to formatting, comment stripping and renaming, but not to paraphrasing.
+\paragraph{Post-hoc watermarks and attacks.}
+Post-hoc schemes rewrite finished code. \citet{choi2026multichannel} embed a 24-bit payload in naming conventions and equivalent code patterns, and RoCoMark \citep{zhang2026rocomark} trains against LLM rewriters. Paraphrasing is a strong attack on text watermarks \citep{krishna2023dipper}, and frequency analysis over many outputs can steal green lists \citep{jovanovic2024stealing}. \cm{} is a generation-time scheme that never rewrites model output.
 
 % -----------------------------------------------------------------------------
 \section{Method}
 \label{sec:method}
 
-\cm{} keeps the LLM frozen and modifies its logits during decoding. Detection needs only the code, the secret key and the small switch network, not the LLM or the prompt.
+\cm{} keeps the LLM frozen and modifies its logits during decoding. Detection needs only the code, the secret key and a small switch network, not the LLM or the prompt.
 
 \subsection{Canonical lexeme stream}
 \label{sec:canon}
 
-We lex the code with Python's own tokenizer, which is independent of the LLM's subword vocabulary, and map it to a sequence of canonical lexemes:
+We lex the code with Python's own tokenizer, which is independent of the LLM's subword vocabulary, and map it to canonical lexemes:
 \begin{enumerate}
 \setlength\itemsep{0pt}
-\item drop layout (newlines, indentation), comments, docstrings, and the punctuation that formatters add or remove freely: \texttt{( ) , ;} and line continuations;
+\item drop layout (newlines, indentation), comments, docstrings, and the punctuation formatters add or remove freely (\texttt{( ) , ;} and line continuations);
 \item map every string or f-string to \texttt{STR} and normalise number literals (\texttt{NUM:}$v$);
 \item rename locally bound identifiers to placeholders \texttt{v0}, \texttt{v1}, \ldots{} in order of first occurrence;
-\item keep keywords, operators, built-ins, attribute names (\texttt{.append}) and imported module names unchanged.
+\item keep keywords, operators, built-ins, attribute names (\texttt{.append}) and imported module names.
 \end{enumerate}
-The \emph{carriers}, i.e.\ the lexemes that receive and are scored for the watermark, are keywords, operators, built-ins and attribute names. Placeholders, literals and module names serve as context only. Lexemes inside a \texttt{def}/\texttt{class} header (the signature, normally supplied by the prompt) and inside import statements are never carriers. Appendix~\ref{app:example} shows the stream for a HumanEval solution.
+\emph{Carriers}, the lexemes that receive and are scored for the watermark, are keywords, operators, built-ins and attribute names. Placeholders, literals and module names serve only as context. Lexemes in a \texttt{def}/\texttt{class} header (the signature, normally supplied by the prompt) and in import statements are never carriers. Appendix~\ref{app:example} shows a full stream.
 
 \paragraph{Properties.}
-\emph{Invariance}: \texttt{black} (at any line length), removal of comments and docstrings, and consistent renaming of locals leave the stream identical, carrier flags included. We verified this, for each edit singly and combined, on all 164 HumanEval reference programs and on at least 99\% of the 374 MBPP-train programs (the remainder are programs the edit tools cannot process). \emph{Prefix stability}: the stream of a partial program agrees with the stream of the full program on every lexeme except the still-growing last one (9,939 of 9,940 random cut points). \emph{Resumability}: lexing can restart at any logical line end from a saved state, so during generation only the current line is re-lexed for each candidate token.
+\emph{Invariance}: \texttt{black} at any line length, removal of comments and docstrings, and consistent renaming of locals leave the stream identical, carrier flags included. We verified this for each edit, singly and combined, on all 164 HumanEval reference programs and on at least 99\% of the 374 MBPP-train programs; the rest are programs the edit tools cannot process. \emph{Prefix stability}: the stream of a partial program agrees with that of the full program on every lexeme except the still-growing last one (9,939 of 9,940 random cut points). \emph{Resumability}: lexing can restart at any logical line end from a saved state, so generation re-lexes only the current line for each candidate token.
 
 \subsection{Keyed green function and detection}
 \label{sec:keyed}
 
-For a carrier $\ell_j$ with canonical context $c_j = (\ell_{j-k},\dots,\ell_{j-1})$ (we use $k{=}3$),
+For a carrier $\ell_j$ with canonical context $c_j = (\ell_{j-k},\dots,\ell_{j-1})$, with $k{=}3$,
 \begin{equation}
 \mathrm{green}(c_j,\ell_j) = \big[\mathrm{HMAC}_K(c_j \,\|\, \ell_j) / 2^{64} < \gamma\big],
 \end{equation}
-using the first 64 bits of an HMAC-SHA256 digest, with $\gamma = 0.5$. The detector canonicalises the code, keeps each carrier whose context switches the watermark on (\S\ref{sec:switch}), counts each distinct (context, lexeme) pair once (repeats are perfectly correlated under the null), and applies the $z$-test above.
+using the first 64 bits of HMAC-SHA256 and $\gamma = 0.5$. The detector canonicalises the code and keeps the carriers whose context switches the watermark on (\S\ref{sec:switch}). It counts each distinct (context, lexeme) pair once, because repeats are perfectly correlated under the null, and applies the $z$-test.
 
-For code written without the key, every scored position is green with probability exactly $\gamma$, however predictable the code is. The test is therefore calibrated by construction. On human-written HumanEval and MBPP-test solutions with random keys, $z$ has mean $\approx 0$ and standard deviation $\approx 1$, with no false positives at $z>4$. CodeTracer's green list is instead ``the plausible half'' of the vocabulary according to a key-less network, so plausible human code can score above chance, and anyone holding the network can detect or forge the mark. A longer context $k$ also reduces the drift of the null mean from key to key. Over 12 keys, the per-key mean $z$ on human code stays within $\pm 0.15$ at $k{=}3$, whereas for token-level KGW on HumanEval the per-key mean reaches $-0.81$ (Appendix~\ref{app:calib}).
+For code written without the key, every scored position is green with probability exactly $\gamma$, however predictable the code is, so the test is calibrated by construction. On human-written HumanEval and MBPP-test solutions with random keys, $z$ has mean $\approx 0$ and standard deviation $\approx 1$, with no false positives at $z>4$. By contrast, CodeTracer's green list is the half of the vocabulary that a key-less network finds most plausible. Plausible human code can then score above chance, and anyone holding the network can detect or forge the mark. A longer context also stabilises the null across keys: over 12 keys, the per-key mean $z$ on human code stays within $\pm 0.15$ at $k{=}3$, whereas for token-level KGW on HumanEval it reaches $-0.81$ (Appendix~\ref{app:calib}).
 
 \subsection{Generation, switch and body-start rule}
 \label{sec:switch}
 
 \paragraph{Logits processor.}
-At each decoding step inside the code block, we examine the top-40 candidate tokens. For each one we determine the first new carrier lexeme it would produce, by re-lexing the current line with the candidate appended. If that lexeme is green in its canonical context and the switch is on for that context, we add $\delta$ to the candidate's logit. Teacher-forcing real code through the processor confirms that about 95\% of its decisions are exactly the (context, lexeme) pairs the detector scores. The remainder are partial identifiers (e.g.\ a token \texttt{max} that later grows into \texttt{max\_depth}), which dilute the signal but never fake it. The processor adds about 5\% to decoding time per token.
+At each decoding step inside the code block, we examine the top-40 candidate tokens. For each candidate we find the first new carrier lexeme it would produce, by re-lexing the current line with the candidate appended. If that lexeme is green in its canonical context and the switch is on there, we add $\delta$ to the candidate's logit. Teacher-forcing real code through the processor shows that about 95\% of its decisions are exactly the (context, lexeme) pairs the detector scores. The rest involve partial identifiers, e.g.\ a token \texttt{max} that later grows into \texttt{max\_depth}; these dilute the signal but never fake it. The processor adds about 5\% to decoding time.
 
 \paragraph{Learned switch.}
-Most carriers are forced: \texttt{in} after \texttt{for v0}, for example, offers no choice, and including such positions only dilutes $z$. A two-layer MLP over the $k$ context lexemes predicts whether a position can carry signal, and it depends only on the canonical context, so the detector can recompute it. We label the model's own MBPP-train generations (374 programs, 3,272 carrier positions) in two ways. The \emph{entropy} label (next-token entropy $\ge 1.2$, as in SWEET/CodeTracer) marks only 6.8\% of carriers. The \emph{flippable} label marks a position when the model's top choice is a carrier and at least two different carriers lie within $\delta$ of the top logit, i.e.\ when the keyed bias can actually change the output; it marks 24.1\% of carriers, and only 19\% of those are high-entropy. Our main switch uses the flippable label (validation AUROC 0.75, precision 0.40 against a base rate of 0.24).
+Most carriers are forced: \texttt{in} after \texttt{for v0}, for instance, offers no choice, and such positions only dilute $z$. A two-layer MLP over the $k$ context lexemes predicts whether a position can carry signal. Because it sees only the canonical context, the detector can recompute it. We label the model's own MBPP-train generations (374 programs, 3,272 carrier positions) in two ways:
+\begin{itemize}
+\setlength\itemsep{0pt}
+\item the \emph{entropy} label (next-token entropy $\ge 1.2$, as in SWEET and CodeTracer) marks only 6.8\% of carriers;
+\item the \emph{flippable} label marks a position when the model's top choice is a carrier and at least two different carriers lie within $\delta$ of the top logit, i.e.\ when the keyed bias can actually change the output. It marks 24.1\% of carriers, only 19\% of which are high-entropy.
+\end{itemize}
+Our main switch uses the flippable label (validation AUROC 0.75, precision 0.40 against a base rate of 0.24).
 
 \paragraph{Body-start rule.}
-A per-key diagnostic (\S\ref{sec:analysis}) showed that the most damaging substitution is the bias pushing a green \texttt{return} or \texttt{if} into the \emph{first statement} of a function, where the model intended an assignment, which produces a hasty one-liner. The body-start rule makes the first lexeme of every function body (after any docstring) a non-carrier. It costs about one carrier per function and is recorded with each run, so detection always uses the rules a run was generated with.
+A per-key diagnostic (\S\ref{sec:analysis}) showed that the most damaging substitution is a green \texttt{return} or \texttt{if} pushed into the first statement of a function, where the model meant to write an assignment, which produces a hasty one-liner. The body-start rule makes the first lexeme of every function body (after any docstring) a non-carrier. It costs about one carrier per function. The rule is recorded with each run, so detection always uses the rules a run was generated with.
 
 % -----------------------------------------------------------------------------
 \section{Experimental Setup}
@@ -118,19 +124,19 @@ A per-key diagnostic (\S\ref{sec:analysis}) showed that the most damaging substi
 
 \paragraph{Model and data.}
 % VERIFY: the model you used as $M.
-We watermark Qwen2.5-Coder-1.5B-Instruct \citep{hui2024qwen25coder}, sampling at temperature 0.2 with top-$p$ 0.95 and at most 512 new tokens, using the chat template and a fenced code block. The switch is trained only on MBPP-train \citep{austin2021mbpp}. We evaluate on the 164 HumanEval problems \citep{chen2021codex}.
+We watermark Qwen2.5-Coder-1.5B-Instruct \citep{hui2024qwen25coder}, sampling at temperature 0.2 and top-$p$ 0.95 with at most 512 new tokens, prompted via its chat template to answer in a fenced code block. The switch is trained only on MBPP-train \citep{austin2021mbpp}. We evaluate on the 164 HumanEval problems \citep{chen2021codex}.
 
-\paragraph{Baselines.}
-We compare with no watermark and with KGW on raw tokens (previous-token context, $\gamma=0.5$, $\delta \in \{1,2,3\}$), applied only inside the code block like \cm. % TODO: add CodeTracer if you reproduce it; otherwise keep the sentence in Limitations.
+\paragraph{Methods.}
+We evaluate \cm{} with $\delta \in \{4,5\}$, \cm{} with the body-start rule with $\delta \in \{4,5,6\}$, KGW on raw tokens (previous-token context, $\gamma=0.5$, $\delta \in \{1,2,3\}$), and no watermark. Both watermarks act only inside the code block. % TODO: add CodeTracer if you reproduce it; otherwise keep the note in Limitations.
 
 \paragraph{Metrics.}
-Functionality is measured by Pass@1, i.e.\ one sample per problem run against its unit tests in a sandboxed subprocess, and by the syntax-error rate. Detectability is measured by AUROC of the run's own $z$-scores against the same model's \emph{unwatermarked} outputs, plus TPR at 5\% FPR.
+Functionality is measured by Pass@1, i.e.\ one sample per problem run against its unit tests in a sandboxed subprocess. Detectability is measured by the AUROC of the run's own $z$-scores against the same model's \emph{unwatermarked} outputs.
 
-\paragraph{Edits.}
-We apply \texttt{black}; stripping of comments and docstrings; consistent renaming of all locally bound names; and all three combined. Each edit is applied to positives and negatives alike, and we also run an LLM paraphrase attack (\S\ref{sec:paraphrase}).
+\paragraph{Attacks.}
+We apply \texttt{black}; removal of comments and docstrings; consistent renaming of all locally bound names; all three combined; and an LLM paraphrase (\S\ref{sec:paraphrase}). Every attack is applied to positives and negatives alike.
 
 \paragraph{Statistics.}
-Every configuration is run with five secret keys. The sampler is re-seeded per problem from (seed, task id), so all runs draw the same random numbers on the same problem and differ only through the watermark (common random numbers). We test Pass@1 changes with McNemar's exact test \citep{mcnemar1947}, and report 95\% problem-level bootstrap confidence intervals \citep{efron1993bootstrap} of key-averaged AUROC. We compare configurations with a \emph{paired} bootstrap that resamples problems jointly for both configurations and all keys, and correct each family of tests with Holm's method \citep{holm1979}. Because stronger bias buys detection at the cost of correctness, we compare methods at \emph{matched Pass@1}: each \cm{} setting is paired with the KGW $\delta$ whose mean Pass@1 is closest.
+Every configuration runs with five secret keys. The sampler is re-seeded per problem from (seed, task id), so all runs draw the same random numbers on the same problem and differ only through the watermark. We test Pass@1 changes with McNemar's exact test \citep{mcnemar1947}, and report 95\% problem-level bootstrap confidence intervals \citep{efron1993bootstrap} for key-averaged AUROC. We compare configurations with a \emph{paired} bootstrap that resamples problems jointly for both configurations and all keys, and correct each family of tests with Holm's method \citep{holm1979}. Stronger bias buys detection at the cost of correctness, so we compare methods at \emph{matched Pass@1}: each \cm{} setting is paired with the KGW $\delta$ whose mean Pass@1 is closest.
 
 % -----------------------------------------------------------------------------
 \section{Results}
@@ -139,7 +145,7 @@ Every configuration is run with five secret keys. The sampler is re-seeded per p
 \begin{figure*}[t]
   \centering
   \includegraphics[width=0.92\textwidth]{figures/tradeoff.pdf}
-  \caption{Detection--functionality trade-off on HumanEval (Qwen2.5-Coder-1.5B-Instruct, five keys). Points are bias strengths $\delta$. Vertical bars: 95\% problem-level bootstrap CI of the key-averaged AUROC; horizontal bars: $\pm$1 sd of Pass@1 over keys. Left: unedited code. Right: after \texttt{black}, comment stripping and renaming combined. \cm{}'s AUROC is identical in both panels by construction, whereas KGW's falls towards chance.}
+  \caption{Detection--functionality trade-off on HumanEval (Qwen2.5-Coder-1.5B-Instruct, five keys). Points are bias strengths $\delta$. Vertical bars: 95\% problem-level bootstrap CI of the key-averaged AUROC; horizontal bars: $\pm$1 sd of Pass@1 over keys. Left: unedited code. Right: after \texttt{black}, comment stripping and renaming combined. \cm{}'s AUROC is identical in both panels by construction, while KGW's falls towards chance.}
   \label{fig:tradeoff}
 \end{figure*}
 
@@ -174,9 +180,9 @@ No watermark & -- & 0.695 & -- & -- & -- & -- & -- & -- & -- \\
 
 \subsection{Detection--functionality trade-off}
 
-Figure~\ref{fig:tradeoff} and Table~\ref{tab:results} summarise the main results. Because of the canonical representation, \cm's AUROC is identical on clean code and after every edit, for every $\delta$ and every key. KGW degrades with each edit, and most when the edits are combined: at $\delta{=}2$, its AUROC falls from 0.704 on clean code to 0.567 after all three. On unedited code, KGW at strong bias is the most detectable configuration (0.818 at $\delta{=}3$), but at a large cost in correctness (Pass@1 0.476, $-0.22$). At the same Pass@1, \cm{} with the body-start rule at $\delta{=}6$ (Pass@1 0.480) reaches 0.756 on clean code and keeps exactly that value after every edit, whereas KGW at $\delta{=}3$ falls to 0.611 after the combined edits.
+Figure~\ref{fig:tradeoff} and Table~\ref{tab:results} give the main results. Owing to the canonical representation, \cm's AUROC is identical on clean code and after every edit, for every $\delta$ and every key. KGW loses detectability with each edit and most when the edits are combined: at $\delta{=}2$, its AUROC falls from 0.704 on clean code to 0.567 after all three. Strong bias makes KGW the most detectable configuration on unedited code (0.818 at $\delta{=}3$), but it costs 22 points of Pass@1. At the same Pass@1, \cm{} with the body-start rule at $\delta{=}6$ reaches 0.756 and keeps that value under every edit, whereas KGW at $\delta{=}3$ falls to 0.611 after the combined edits.
 
-Every watermark costs functionality. Except for KGW at $\delta{=}1$, which is nearly undetectable, Pass@1 drops significantly for most keys. The body-start rule recovers a substantial part of \cm's loss (\S\ref{sec:ablations}).
+Every useful watermark costs functionality. Only KGW at $\delta{=}1$, which is nearly undetectable, leaves Pass@1 unchanged for all keys. The body-start rule recovers about five points of \cm's loss (\S\ref{sec:ablations}).
 
 \subsection{Matched comparisons with KGW}
 
@@ -197,22 +203,20 @@ A & B & Clean & \texttt{black} & No comments & Rename & All three & $\Delta$Pass
 \cm{}+rule $\delta$=6 & KGW $\delta$=3 & \textbf{$-$0.062}\ci{-.10}{-.03} & $-$0.019\ci{-.06}{+.02} & $-$0.032\ci{-.07}{+.00} & +0.009\ci{-.03}{+.05} & \textbf{+0.145}\ci{+.11}{+.18} & +0.005\ci{-.05}{+.06} \\
 \bottomrule
 \end{tabular}}
-\caption{Paired comparisons at matched Pass@1 (A$-$B; AUROC differences per condition and Pass@1 difference), with 95\% paired-bootstrap CIs over problems, five keys per configuration. Bold: significant after Holm correction ($p_{\text{Holm}}<0.05$), applied separately to the AUROC tests of the upper block (\cm{} without the rule) and the lower block (with the rule), each corrected over all its conditions and pairs.}
+\caption{Paired comparisons at matched Pass@1 (A$-$B): AUROC differences per condition and the Pass@1 difference, with 95\% paired-bootstrap CIs over problems and five keys per configuration. Bold: significant after Holm correction ($p_{\text{Holm}}<0.05$), applied separately to the AUROC tests of the upper block (\cm{} without the rule) and the lower block (with the rule), each over all its conditions and pairs.}
 \label{tab:compare}
 \end{table*}
 
-Table~\ref{tab:compare} pairs each \cm{} setting with the KGW setting of closest Pass@1. Our headline result is \cm{} with the body-start rule at $\delta{=}5$ against KGW at $\delta{=}2$:
-\begin{itemize}
+Table~\ref{tab:compare} pairs each \cm{} setting with the KGW setting of closest Pass@1. None of the Pass@1 differences is significant, so each row compares the two watermarks at equal functionality. For \cm{} with the body-start rule, our main configuration, three findings hold at all three matched settings:
+\begin{enumerate}
 \setlength\itemsep{0pt}
-\item Pass@1 does not differ significantly ($-0.035$, CI $[-0.076, +0.007]$);
-\item \cm{} ties KGW on clean code ($-0.014$, $p_{\text{Holm}}{=}1.0$) and after each single edit;
-\item after combined edits, \cm{} is far more detectable: AUROC 0.690 vs.\ 0.567, $\Delta{=}+0.123$ [+0.085, +0.167], $p_{\text{Holm}}{=}0.015$.
-\end{itemize}
-Without the rule, \cm{} at $\delta{=}4$ against KGW at $\delta{=}2$ gives the same pattern: a tie on clean code and on single edits, and +0.101 after combined edits. The finding replicated an earlier, independent sweep with three different keys and without common random numbers (+0.112 after combined edits, $p_{\text{Holm}}{=}0.02$; Appendix~\ref{app:earlier}).
+\item \textbf{After combined edits, \cm{} is significantly more detectable}: $+0.064$, $+0.123$ and $+0.145$ AUROC ($p_{\text{Holm}} \le 0.024$). The largest gap is at identical Pass@1 (0.480 vs.\ 0.476), where \cm{} reaches 0.756 against KGW's 0.611.
+\item \textbf{After any single edit, the two are statistically tied}: none of the nine single-edit differences is significant after correction.
+\item \textbf{On unedited code, KGW is stronger at higher bias.} It is ahead by $0.073$ and $0.062$ at two of the three settings, and tied at the third ($-0.014$, CI $[-0.056, +0.028]$).
+\end{enumerate}
+The setting without the rule shows the same structure: combined edits favour \cm{} ($+0.101$, $+0.121$), and clean code favours KGW at strong bias ($-0.086$). One single edit, comment stripping at strong bias, is significantly in KGW's favour ($-0.057$). The pattern also replicated in an earlier, independent sweep with three other keys and per-run seeding: $+0.112$ after combined edits, $p_{\text{Holm}}{=}0.02$ (Appendix~\ref{app:earlier}).
 
-The strongest matched pair, \cm{}+rule at $\delta{=}6$ against KGW at $\delta{=}3$, has identical functionality (Pass@1 0.480 vs.\ 0.476; $\Delta{=}+0.005$ [$-0.046$, +0.059]). It shows the clearest version of the pattern. KGW is more detectable on untouched code ($-0.062$ [$-0.100$, $-0.027$], $p_{\text{Holm}}{=}0.015$); after each single edit the two are statistically tied (\texttt{black} $-0.019$, comment stripping $-0.032$, renaming $+0.009$, all n.s.); and after combined edits \cm{} is far more detectable: AUROC 0.756 vs.\ 0.611, $\Delta{=}+0.145$ [+0.107, +0.183], $p_{\text{Holm}}{=}0.015$.
-
-The other pairings show where KGW is stronger. At strong bias (\cm{} $\delta{=}5$ vs.\ KGW $\delta{=}3$), KGW is significantly more detectable on clean code ($-0.086$) and after comment stripping ($-0.057$), although \cm{} again wins after combined edits (+0.121). A single edit therefore only dents a token-level watermark. The canonical representation pays off when edits accumulate, which is the typical fate of code that is copied, reformatted and refactored.
+In short, one edit only dents a token-level watermark. The canonical representation pays off when edits accumulate, as they typically do for code that is copied, reformatted and refactored.
 
 \subsection{Robustness to LLM paraphrasing}
 \label{sec:paraphrase}
@@ -236,57 +240,57 @@ $\Delta$ (paired) & $-$0.038\ci{-.08}{+.00} & +0.037\ci{-.00}{+.08} & \\
 \label{tab:paraphrase}
 \end{table}
 
-We paraphrase every watermarked program and every unwatermarked negative with Llama-3.1-8B-Instruct \citep{dubey2024llama3}, using greedy decoding. The instruction asks the model to preserve behaviour and function signatures while renaming variables, restructuring loops and expressions, and reordering independent statements. Despite the instruction, the paraphraser renamed a top-level function, usually the entry function, in 81\% of the programs (1,468 of 1,804), which breaks every test without changing the algorithm. Since an attacker who wants working code must keep the function's name, we restore the original names of top-level definitions after paraphrasing; this leaves \cm's canonical stream unchanged. With the names restored, the attack largely preserves behaviour: the unwatermarked code passes 64.0\% of problems after paraphrasing, against 69.5\% before. We also evaluate the paraphrase followed by the three cheap edits, a natural combination for an attacker.
+We paraphrase every watermarked program and every unwatermarked negative with Llama-3.1-8B-Instruct \citep{dubey2024llama3}, using greedy decoding. The instruction asks the model to preserve behaviour and function signatures while renaming variables, restructuring loops and expressions, and reordering independent statements. Despite this, the paraphraser renamed a top-level function, usually the entry function, in 81\% of programs (1,468 of 1,804), which fails every test without changing the algorithm. An attacker who wants working code must keep the function's name, so we restore the original names of top-level definitions after paraphrasing; this leaves \cm's canonical stream unchanged. With names restored, the attack largely preserves behaviour: the unwatermarked code passes 64.0\% of problems after paraphrasing, against 69.5\% before. We also evaluate the paraphrase followed by the three cheap edits, a natural combination for an attacker. We run this attack on the headline pair, \cm{}+rule at $\delta{=}5$ against KGW at $\delta{=}2$.
 
-Table~\ref{tab:paraphrase} shows that paraphrasing removes most of both watermarks: AUROC falls to 0.568 for \cm{} and 0.606 for KGW, and the paired difference is not significant. This is the expected limit of our approach. A paraphrase rewrites the carriers themselves (e.g.\ \texttt{for}$\to$\texttt{while}, \texttt{sorted}$\to$\texttt{.sort()}), so the canonical invariance gives no protection.
+Table~\ref{tab:paraphrase} shows that paraphrasing removes most of both watermarks. AUROC falls to 0.568 for \cm{} and 0.606 for KGW, and the paired difference is not significant. This is the expected limit of our approach: a paraphrase rewrites the carriers themselves (e.g.\ \texttt{for}$\to$\texttt{while}, \texttt{sorted}$\to$\texttt{.sort()}), and the canonical invariance gives no protection against that.
 
-Adding the cheap edits after paraphrasing is revealing. KGW drops to chance (0.530, CI including 0.5), whereas \cm{} is unchanged at 0.568 (CI excluding 0.5). KGW's residual signal after paraphrasing therefore lies largely in tokens that the edits remove, such as the docstrings and comments the paraphraser copies verbatim and the original formatting. \cm's small residue lies in carriers the paraphraser left untouched. The paired difference after the combined attack (+0.037 [$-0.004$, +0.078]) is not significant, so we read this as suggestive rather than conclusive. Restricted to paraphrases that still pass their tests, the AUROCs are 0.531 (\cm) and 0.592 (KGW).
+Adding the cheap edits after the paraphrase is revealing. KGW falls to chance (0.530; the CI includes 0.5), while \cm{} stays at 0.568, with a CI that excludes 0.5. KGW's residual signal after paraphrasing therefore lies mostly in material the edits remove, such as the docstrings and comments the paraphraser copies verbatim and the original formatting. \cm's small residue lies in carriers the paraphraser left untouched. The paired difference after the combined attack ($+0.037$ [$-0.004$, $+0.078$]) is not significant, so we treat this as suggestive. Restricted to paraphrases that still pass their tests, the AUROCs are 0.531 (\cm) and 0.592 (KGW).
 
 \subsection{Ablations}
 \label{sec:ablations}
 
 \paragraph{Body-start rule.}
-Paired against the same $\delta$ without the rule, the rule raises Pass@1 by +0.057 [+0.026, +0.089] at $\delta{=}4$ and by +0.052 [+0.022, +0.084] at $\delta{=}5$, and lowers AUROC by 0.038 and 0.042 respectively (all $p_{\text{Holm}} \le 0.01$). At matched Pass@1, however, the rule never hurts the trade-off and helps at higher Pass@1 (Figure~\ref{fig:tradeoff}): \cm{}+rule at $\delta{=}5$ reaches AUROC 0.690 at Pass@1 0.561, against 0.668 at 0.565 for \cm{} at $\delta{=}4$ without the rule; at Pass@1 $\approx$ 0.51 the two curves coincide (0.732 for \cm{} at $\delta{=}5$ vs.\ $\approx$0.73 interpolated between \cm{}+rule at $\delta{=}5$ and $\delta{=}6$). % TODO: cite the paired test canonmark:5@sweep_v2_body vs canonmark:4@sweep_v2 if you run it.
+Paired against the same $\delta$ without the rule, the rule raises Pass@1 by $+0.057$ [$+0.026$, $+0.089$] at $\delta{=}4$ and by $+0.052$ [$+0.022$, $+0.084$] at $\delta{=}5$, and lowers AUROC by 0.038 and 0.042 respectively (all $p_{\text{Holm}} \le 0.01$). What matters is the trade-off, and there the rule never hurts and helps at higher Pass@1 (Figure~\ref{fig:tradeoff}). With the rule, \cm{} at $\delta{=}5$ reaches AUROC 0.690 at Pass@1 0.561, against 0.668 at 0.565 without it at $\delta{=}4$. Around Pass@1 0.51 the two curves coincide (0.732 without the rule at $\delta{=}5$, $\approx$0.73 interpolated with it).
 
 \paragraph{Switch training.}
-In a separate three-key sweep we compared three switches: entropy label on MBPP reference solutions, entropy label on the model's own code, and flippable label on the model's own code. None of the paired differences was significant ($|\Delta\text{AUROC}| \le 0.014$, $|\Delta\text{Pass@1}| \le 0.022$, all $p_{\text{Holm}}=1.0$). Training on the model's own code raised the switch's validation AUROC (0.78$\to$0.84) and the mean $z$ of watermarked code (0.69$\to$0.90 at $\delta{=}5$), but not the single-function AUROC, which is limited by capacity (\S\ref{sec:analysis}). The flippable switch was the most stable across keys (sd of AUROC 0.014 vs.\ 0.034).
+An earlier three-key sweep compared three switches: the entropy label on MBPP reference solutions, the entropy label on the model's own code, and the flippable label on the model's own code. No paired difference was significant ($|\Delta\text{AUROC}| \le 0.014$, $|\Delta\text{Pass@1}| \le 0.022$, all $p_{\text{Holm}}=1.0$). Training on the model's own code raised the switch's validation AUROC (0.78$\to$0.84) and the mean $z$ of watermarked code (0.69$\to$0.90 at $\delta{=}5$), but not single-function AUROC, which capacity limits (\S\ref{sec:analysis}). The flippable switch was the most stable across keys (sd of AUROC 0.014 vs.\ 0.034), which is why we use it.
 
 \paragraph{Other variants.}
-Weighting carriers by the switch's confidence in the $z$-test left AUROC unchanged ($|\Delta| \le 0.005$). A ``carrier gate'' that biases only when the model's top candidate is itself a carrier protected correctness but removed most of the signal in a pilot study. A hybrid that adds a KGW channel on non-carrier tokens was dominated by \cm{} at $\delta{=}5$: lower Pass@1 (0.510 vs.\ 0.539) and lower AUROC after combined edits (0.666 vs.\ 0.714).
+Weighting carriers in the $z$-test by the switch's confidence left AUROC unchanged ($|\Delta| \le 0.005$). A ``carrier gate'' that biases only when the model's top candidate is itself a carrier protected correctness but removed most of the signal in a pilot study. In the earlier three-key sweep, a hybrid that adds a KGW channel on non-carrier tokens was dominated by \cm{} at $\delta{=}5$, with lower Pass@1 (0.510 vs.\ 0.539) and lower AUROC after combined edits (0.666 vs.\ 0.714).
 
 \paragraph{Common random numbers.}
-Re-seeding the sampler per problem narrowed the paired confidence intervals from about $\pm$0.04 to about $\pm$0.015 for AUROC and from about $\pm$0.05 to $\pm$0.03 for Pass@1, but did not reduce the spread across keys. That spread is therefore caused by the watermark itself, not by sampling noise.
+Re-seeding the sampler per problem narrowed paired confidence intervals from about $\pm$0.04 to $\pm$0.015 for AUROC and from about $\pm$0.05 to $\pm$0.03 for Pass@1, but did not reduce the spread across keys. That spread is therefore caused by the watermark itself, not by sampling noise.
 
 % -----------------------------------------------------------------------------
 \section{Analysis}
 \label{sec:analysis}
 
 \paragraph{Capacity.}
-Carriers are scarce: a typical HumanEval function contains about 14 in its body, and the model is uncertain (entropy $\ge 1.2$) at only 6.8\% of the carriers in its own code. Single-function $z$-scores are therefore modest (mean 0.62--0.80 for \cm{} at $\delta{=}5$), and no configuration of either method reaches $z>4$ on a typical function. Because independent $z$-scores combine as $\sum_i z_i/\sqrt{n}$, evidence accumulates over a file or repository: at a mean of 0.7 per function, about 33 functions reach $z\approx 4$.
+Carriers are scarce. A typical HumanEval function has about 14 in its body, and the model is uncertain (entropy $\ge 1.2$) at only 6.8\% of the carriers in its own code. Single-function $z$-scores are therefore modest: the mean is 0.62 at $\delta{=}5$ and 0.97 at $\delta{=}6$ with the rule, and neither method reaches $z>4$ on a typical function. Independent $z$-scores combine as $\sum_i z_i/\sqrt{n}$, so evidence accumulates over a file or repository: at 0.7 per function, about 33 functions reach $z\approx 4$.
 
 \paragraph{Why one key hurts more than another.}
-Functionality depends on the key. In an earlier sweep, one key reduced Pass@1 to 0.494 while the others reached 0.555--0.585. We located, for every problem that this key alone broke, the first canonical lexeme where its output diverged from the unwatermarked output. Of 24 such problems (against 3 and 8 for the other keys), 9 diverged first at a \emph{non-carrier}, which the watermark never biases: these were sampling noise caused by per-run seeding, which motivated per-problem seeding. The most common watermark-induced divergence was a green \texttt{return} or \texttt{if} at the start of a function body, which motivated the body-start rule.
+Functionality depends on the key. In the earlier sweep, one key reduced Pass@1 to 0.494 while the others reached 0.555--0.585. For every problem that only this key broke, we located the first canonical lexeme at which its output diverged from the unwatermarked output. Of the 24 such problems (against 3 and 8 for the other two keys), 9 diverged first at a \emph{non-carrier}, which the watermark never biases. These were sampling noise from per-run seeding, which motivated per-problem seeding. The most common divergence the watermark did cause was a green \texttt{return} or \texttt{if} at the start of a function body, which motivated the body-start rule.
 
 \paragraph{Stealability and context length.}
-Canonicalisation makes contexts repeat. With $k{=}2$, the 50 most frequent canonical contexts cover 52\% of carrier positions in HumanEval, against 38\% of contexts built from raw lexer tokens (a proxy for subword contexts), so green lists are easier to estimate from many watermarked samples \citep{jovanovic2024stealing}. Unlike token-level schemes, whose robustness falls as $k$ grows (each edit breaks $k{+}1$ n-grams), the three edits do not touch the canonical stream, so $k$ can be raised at no cost to that robustness. At $k{=}4$, top-50 coverage drops to 19\%.
+Canonicalisation makes contexts repeat. With $k{=}2$, the 50 most frequent canonical contexts cover 52\% of carrier positions in HumanEval, against 38\% for contexts built from raw lexer tokens (a proxy for subword contexts). Green lists are therefore easier to estimate from many watermarked samples \citep{jovanovic2024stealing}. Token-level schemes lose robustness as $k$ grows, because each edit breaks $k{+}1$ n-grams; the three edits do not touch the canonical stream, so $k$ can be raised at no cost to that robustness. At $k{=}4$, top-50 coverage drops to 19\%.
 
 % -----------------------------------------------------------------------------
 \section{Limitations}
 
 \begin{itemize}
 \setlength\itemsep{0pt}
-\item \textbf{Clean-code strength.} At strong bias, KGW is more detectable than \cm{} on unedited code, because it scores several times more positions (every token rather than about 14 carriers per function).
+\item \textbf{Clean-code strength.} At higher bias KGW is more detectable than \cm{} on unedited code, because it scores several times more positions (every token rather than about 14 carriers per function).
 \item \textbf{Capacity.} Short functions carry few carriers, so reliable single-function detection at a strict threshold is out of reach; practical use needs aggregation over several functions.
-\item \textbf{Paraphrasing and targeted rewrites.} Rewrites that change carriers are not covered by the invariance: LLM paraphrasing reduces \cm{} to AUROC 0.568, no better than KGW (\S\ref{sec:paraphrase}), and targeted rewrites such as \texttt{a<b}$\to$\texttt{b>a} would act similarly. Normalising known equivalences in the canonicaliser would turn some of them into no-ops. Our paraphrase evaluation uses a single paraphraser and prompt, and restores function names after paraphrasing.
-\item \textbf{Functionality cost.} All settings with useful detection cost Pass@1 significantly, and the cost depends on the key.
+\item \textbf{Paraphrasing and targeted rewrites.} Rewrites that change carriers are outside the invariance. LLM paraphrasing reduces \cm{} to AUROC 0.568, no better than KGW, and targeted rewrites such as \texttt{a<b}$\to$\texttt{b>a} would act similarly; normalising known equivalences in the canonicaliser would neutralise some of them. Our paraphrase evaluation covers one paraphraser, one prompt and one matched pair, and restores function names after paraphrasing.
+\item \textbf{Functionality cost.} Every setting with useful detection costs Pass@1 significantly, and the cost varies with the key.
 \item \textbf{Scope.} One model size, one benchmark for the main results, and a Python-only canonicaliser. % TODO: update if you add MBPP-test / OpenCoder / Java.
-\item \textbf{Baselines.} We compare against KGW. % TODO: CodeTracer, the baseline named in the brief, was / was not reproduced.
+\item \textbf{Baselines.} We compare against KGW only. % TODO: state whether CodeTracer, the baseline named in the brief, was reproduced.
 \end{itemize}
 
 % -----------------------------------------------------------------------------
 \section{Conclusion}
 
-Defining a code watermark on a canonical lexeme stream, rather than on raw subword tokens, makes it exactly invariant to formatting, comment stripping and renaming, while keyed HMAC green lists keep detection exactly calibrated and independent of the LLM and the prompt. At matched functionality, \cm{} equals a token-level watermark on clean and singly edited code and is markedly more detectable once edits combine. Paraphrasing by an LLM removes most of either watermark; after paraphrasing combined with the cheap edits, only \cm{} keeps a (small) signal above chance. Raising capacity (more carriers, distortion-free sampling on carriers) and making carriers survive paraphrasing are the natural next steps.
+Defining a code watermark on a canonical lexeme stream rather than on raw subword tokens makes it exactly invariant to formatting, comment stripping and renaming. Keyed HMAC green lists keep detection calibrated and independent of the LLM and the prompt. At matched functionality, a single edit does not separate \cm{} from a token-level watermark, combined edits leave \cm{} far more detectable at every setting we tested, and the token-level watermark keeps an edge on untouched code at higher bias. An LLM paraphrase removes most of either watermark; followed by the cheap edits, it leaves only \cm{} above chance. Raising capacity, through more carriers or distortion-free sampling on carriers, and making carriers survive paraphrasing are the natural next steps.
 
 % -----------------------------------------------------------------------------
 \section*{Acknowledgements}
@@ -300,7 +304,7 @@ The implementation and evaluation scripts were developed with the assistance of 
 
 \section{Canonical stream example}
 \label{app:example}
-For HumanEval/0 (\texttt{has\_close\_elements}), carriers in brackets; the signature lexemes are context only:
+For HumanEval/0 (\texttt{has\_close\_elements}), with carriers in brackets; the signature lexemes are context only:
 {\footnotesize
 \begin{verbatim}
 def v0 v1 : MOD:List [ float ] v2 :
@@ -316,16 +320,16 @@ def v0 v1 : MOD:List [ float ] v2 :
 
 \section{Calibration of the null distribution}
 \label{app:calib}
-On the 164 HumanEval and 500 MBPP-test reference solutions with random keys, \cm's $z$ has mean within 0.1 of 0 and standard deviation between 0.85 and 1.15, with no false positives at $z>4$. Per-key mean $z$ over 12 keys: $-0.08$ to $+0.15$ at $k{=}3$; $-0.23$ to $+0.39$ at $k{=}1$; token-level KGW $-0.20$ to $+0.30$ on HumanEval and MBPP-test, and per-key means as far as $-0.81$ (and $+0.50$) on HumanEval alone. A single fixed key shifts all programs together because frequent contexts share one colour, which is why we report results over five keys.
+On the 164 HumanEval and 500 MBPP-test reference solutions with random keys, \cm's $z$ has mean within 0.1 of 0 and standard deviation between 0.85 and 1.15, with no false positives at $z>4$. Per-key mean $z$ over 12 keys ranges from $-0.08$ to $+0.15$ at $k{=}3$ and from $-0.23$ to $+0.39$ at $k{=}1$. For token-level KGW it ranges from $-0.20$ to $+0.30$ on HumanEval and MBPP-test together, and on HumanEval alone individual keys reach $-0.81$ and $+0.50$. A fixed key shifts all programs together, because frequent contexts share one colour; this is why we report results over five keys.
 
 \section{Earlier sweep (replication)}
 \label{app:earlier}
-An earlier sweep used three keys, per-run seeding and an entropy-labelled switch trained on MBPP reference solutions (unwatermarked Pass@1 0.677). \cm{} at $\delta{=}4$ vs.\ KGW at $\delta{=}2$: Pass@1 $-0.029$ (n.s.), clean $-0.032$ (n.s.), single edits n.s., all three edits +0.112 [+0.059, +0.161] ($p_{\text{Holm}}{=}0.02$). \cm{} at $\delta{=}5$ vs.\ KGW at $\delta{=}3$: all three edits +0.098 [+0.046, +0.152], clean $-0.119$.
+An earlier sweep used three keys, per-run seeding and an entropy-labelled switch trained on MBPP reference solutions; the unwatermarked Pass@1 was 0.677. \cm{} at $\delta{=}4$ vs.\ KGW at $\delta{=}2$: Pass@1 $-0.029$ (n.s.), clean $-0.032$ (n.s.), all single edits n.s., all three edits $+0.112$ [$+0.059$, $+0.161$] ($p_{\text{Holm}}{=}0.02$). \cm{} at $\delta{=}5$ vs.\ KGW at $\delta{=}3$: all three edits $+0.098$ [$+0.046$, $+0.152$], clean $-0.119$.
 
 \section{Reproducibility}
 \label{app:repro}
-Code, tests and exact commands: \url{https://github.com/saurabhima/CanonMark} (README). % VERIFY repository visibility/URL
-Hyperparameters: $\gamma{=}0.5$, $k{=}3$, top-40 candidates, $\delta \in \{4,5\}$ (\cm) and $\{4,5,6\}$ (\cm{} + body rule), $\delta \in \{1,2,3\}$ (KGW), temperature 0.2, top-$p$ 0.95, 512 new tokens, seed 42 with per-problem re-seeding, keys \texttt{key-a}\ldots\texttt{key-e}. Switch: two-layer MLP (64-dim embeddings, 256 hidden units), trained with AdamW for up to 40 epochs on the flippable label ($\delta{=}5$), keeping the best validation epoch.
+Code, tests and exact commands are at \url{https://github.com/saurabhima/CanonMark} (see the README). % VERIFY repository visibility/URL
+Hyperparameters: $\gamma{=}0.5$, $k{=}3$, top-40 candidates; $\delta \in \{4,5\}$ for \cm{}, $\{4,5,6\}$ for \cm{} with the body-start rule and $\{1,2,3\}$ for KGW; temperature 0.2, top-$p$ 0.95, 512 new tokens; seed 42 with per-problem re-seeding; keys \texttt{key-a} to \texttt{key-e}. The switch is a two-layer MLP (64-dimensional embeddings, 256 hidden units) trained with AdamW for up to 40 epochs on the flippable label ($\delta{=}5$), keeping the best validation epoch. Paraphraser: Llama-3.1-8B-Instruct, greedy decoding, at most 768 new tokens.
 % TODO: hardware and run time.
 
 \end{document}
