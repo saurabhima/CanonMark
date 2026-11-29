@@ -9,6 +9,9 @@ over keys horizontally.
 Example:
   python scripts/plot_sweep.py --sweep outputs/sweep_he
   # -> outputs/sweep_he/tradeoff.png and tradeoff.pdf (for LaTeX \\includegraphics)
+  # overlay a second sweep's CanonMark curve:
+  python scripts/plot_sweep.py --sweep outputs/sweep_v2 --label "CanonMark" \
+      --with "outputs/sweep_v2_body=CanonMark + body rule"
 """
 from __future__ import annotations
 
@@ -29,6 +32,10 @@ STYLE = {
     "hybrid":    {"color": "#f47230", "marker": "s", "label": "Hybrid"},
     "kgw":       {"color": "#00b894", "marker": "^", "label": "KGW"},
 }
+# Colours for extra series (--with), in palette order; only the first three palette slots are
+# CVD-validated for every pair, so more than three series in total triggers a warning.
+PALETTE = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#6a4ce2"]
+EXTRA_MARKERS = ["D", "v", "P", "X"]
 TEXT, TEXT2, GRID, REF = "#191919", "#666666", "#e6e6e6", "#9c9c9c"
 TITLES = {"clean": "Clean code", "black": "After black", "strip_comments": "After comment stripping",
           "rename": "After renaming", "all_three": "After all three edits"}
@@ -68,24 +75,28 @@ def place_labels(fig, ax, labels, points, segs, base):
                 if is_series else
                 [(6, -11, "left"), (6, 4, "left"), (-6, -11, "right"), (-6, 4, "right"), (0, 7, "center"),
                  (0, -18, "center"), (10, -4, "left"), (-10, -4, "right")])
-        best = None
+        if is_series:                                # long names: also try further out
+            offs += [(-14, 14, "right"), (14, 14, "left"), (-14, -22, "right"), (14, -22, "left"),
+                     (0, 22, "center"), (0, -28, "center")]
+        best, best_cost = None, None
         for dx, dy, ha in offs:
             t = ax.annotate(text, (x, y), xytext=(dx, dy), textcoords="offset points", fontsize=size,
                             color=color, ha=ha, va="bottom")
             bb = t.get_window_extent(r).expanded(1.05, 1.15)
-            hit = any(bb.overlaps(o) for o in placed) or any(
-                bb.x0 - pad * dpi_scale < mx < bb.x1 + pad * dpi_scale and
-                bb.y0 - pad * dpi_scale < my < bb.y1 + pad * dpi_scale for mx, my in marks) or any(
-                bb.x0 < lx < bb.x1 and bb.y0 < ly < bb.y1 for lx, ly in line_pts)
+            n_lab = sum(bb.overlaps(o) for o in placed)
+            n_mark = sum(bb.x0 - pad * dpi_scale < mx < bb.x1 + pad * dpi_scale and
+                         bb.y0 - pad * dpi_scale < my < bb.y1 + pad * dpi_scale for mx, my in marks)
+            n_line = sum(bb.x0 < lx < bb.x1 and bb.y0 < ly < bb.y1 for lx, ly in line_pts)
             inside = frame.x0 <= bb.x0 and bb.x1 <= frame.x1 and frame.y0 <= bb.y0 and bb.y1 <= frame.y1
-            if not hit and inside:
-                best = t
+            cost = (not inside, 10 * n_lab + 5 * n_mark + n_line)     # stay inside first, then fewest collisions
+            if best_cost is None or cost < best_cost:
+                if best is not None:
+                    best.remove()
+                best, best_cost = t, cost
+            else:
+                t.remove()
+            if cost == (False, 0):
                 break
-            t.remove()
-        if best is None:                             # nothing free: fall back to the first choice
-            dx, dy, ha = offs[0]
-            best = ax.annotate(text, (x, y), xytext=(dx, dy), textcoords="offset points", fontsize=size,
-                               color=color, ha=ha, va="bottom")
         placed.append(best.get_window_extent(r))
 
 
@@ -105,10 +116,46 @@ def main():
     ap.add_argument("--methods", nargs="+", default=["canonmark", "hybrid", "kgw"])
     ap.add_argument("--dataset_label", default="HumanEval")
     ap.add_argument("--suffix", default="", help="read sweep files with this suffix, e.g. _weighted")
+    ap.add_argument("--with", dest="extra", action="append", default=[], metavar="DIR[=LABEL]",
+                    help="overlay another sweep's curves, e.g. 'outputs/sweep_v2_body=CanonMark + body rule' "
+                         "(repeatable; its KGW runs are skipped by default, see --with_methods)")
+    ap.add_argument("--with_methods", nargs="+", default=["canonmark", "hybrid"],
+                    help="methods taken from --with sweeps (default: canonmark hybrid)")
+    ap.add_argument("--label", help="legend label for the main sweep's CanonMark curve (default: CanonMark)")
     ap.add_argument("--out", help="output path without extension (default: <sweep>/tradeoff<suffix>)")
     a = ap.parse_args()
     sweep = Path(a.sweep)
     rows, base = load(sweep, a.suffix)
+
+    # series: (label, colour, marker, rows sorted by delta)
+    series = []
+    for method in a.methods:
+        pts = sorted((r for r in rows if r["method"] == method), key=lambda r: float(r["delta"]))
+        if pts:
+            st = dict(STYLE.get(method, {"color": TEXT2, "marker": "D", "label": method}))
+            if method == "canonmark" and a.label:
+                st["label"] = a.label
+            series.append((st["label"], st["color"], st["marker"], pts))
+    used = {c for _, c, _, _ in series}
+    free = [c for c in PALETTE if c not in used]
+    for i, spec in enumerate(a.extra):
+        path, _, lab = spec.partition("=")
+        xrows, _ = load(Path(path), a.suffix)
+        for method in a.with_methods:
+            pts = sorted((r for r in xrows if r["method"] == method), key=lambda r: float(r["delta"]))
+            if not pts:
+                continue
+            name = lab or f"{STYLE.get(method, {}).get('label', method)} ({Path(path).name})"
+            if lab and len([m for m in a.with_methods if any(r['method'] == m for r in xrows)]) > 1:
+                name = f"{lab} ({STYLE.get(method, {}).get('label', method)})"
+            if not free:
+                raise SystemExit("too many series for the palette; plot fewer sweeps or methods")
+            series.append((name, free.pop(0), EXTRA_MARKERS[(len(series) - 1) % len(EXTRA_MARKERS)], pts))
+    # legend / drawing order: CanonMark variants first, KGW baseline last
+    series.sort(key=lambda sr: sr[0].startswith("KGW"))
+    if len(series) > 3:
+        print(f"warning: {len(series)} series; only 3 colours are colour-blind-safe for every pair. "
+              "Markers and direct labels still identify each series, but consider fewer curves.")
 
     plt.rcParams.update({"font.size": 8, "axes.titlesize": 9, "axes.labelsize": 8, "font.family": "sans-serif",
                          "axes.edgecolor": REF, "axes.labelcolor": TEXT, "xtick.color": TEXT2, "ytick.color": TEXT2})
@@ -120,11 +167,8 @@ def main():
     pending = []
     for ax, panel in zip(axes, a.panels):
         labels, points, segs = [], [], []   # (text, x, y, size, color, is_series), markers, line segments
-        for method in a.methods:
-            pts = sorted((r for r in rows if r["method"] == method), key=lambda r: float(r["delta"]))
-            if not pts:
-                continue
-            st = STYLE.get(method, {"color": TEXT2, "marker": "D", "label": method})
+        for label, color, marker, pts in series:
+            st = {"label": label, "color": color, "marker": marker}
             x = [fnum(r["pass@1_mean"]) for r in pts]
             y = [fnum(r[f"auroc_{panel}_mean"]) for r in pts]
             xe = [fnum(r["pass@1_sd"]) or 0.0 for r in pts]

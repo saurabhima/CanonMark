@@ -1,0 +1,151 @@
+"""Evaluate detection after an LLM paraphrase attack, on selected runs of a sweep.
+
+Positives (the selected watermarked runs) and negatives (the sweep's unwatermarked
+run) are both paraphrased by the same model, then scored with each run's own
+detector and key. Reported per configuration (mean over keys):
+  * AUROC after paraphrasing, with a 95% problem-level bootstrap CI
+  * parse rate: share of paraphrases that are valid Python (others count as "attack failed",
+    and the original code is scored)
+  * Pass@1 after paraphrasing: did the attack keep the code working?
+  * AUROC restricted to problems whose paraphrase still passes its tests (a realistic attacker
+    keeps only working rewrites)
+It also writes sweep files with the suffix "_paraphrase" (condition "paraphrase"), so
+  python scripts/compare.py --sweep <dir> --suffix _paraphrase
+gives paired comparisons after paraphrasing.
+
+Example (GPU; Llama is gated on Hugging Face, see --paraphraser):
+  python scripts/paraphrase_eval.py --sweep outputs/sweep_v2_body --runs "canonmark_d5_*" "kgw_d2_*"
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import fnmatch
+import json
+import statistics
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from canonmark.data import load  # noqa: E402
+from canonmark.evaluation import det_metrics, key_averaged_auroc_ci, make_detector, read_jsonl  # noqa: E402
+from canonmark.execution import run_many  # noqa: E402
+from canonmark.paraphrase import Paraphraser  # noqa: E402
+
+
+def parse():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--sweep", required=True)
+    ap.add_argument("--runs", nargs="+", required=True, help="run-name patterns, e.g. 'canonmark_d5_*' 'kgw_d2_*'")
+    ap.add_argument("--dataset", default="humaneval")
+    ap.add_argument("--paraphraser", default="meta-llama/Llama-3.1-8B-Instruct")
+    ap.add_argument("--batch_size", type=int, default=8)
+    ap.add_argument("--max_new_tokens", type=int, default=768)
+    ap.add_argument("--cache", help="paraphrase cache file (default: <sweep>/paraphrase_cache.jsonl)")
+    ap.add_argument("--n_boot", type=int, default=1000)
+    ap.add_argument("--limit", type=int, default=0, help="only the first N problems (quick check)")
+    ap.add_argument("--no_exec", action="store_true", help="skip running tests on paraphrased code")
+    return ap.parse_args()
+
+
+def main():
+    a = parse()
+    d = Path(a.sweep)
+    rundir = d / "runs"
+    names = sorted({f.stem for f in rundir.glob("*.jsonl") if f.stem != "none"
+                    and any(fnmatch.fnmatch(f.stem, p) for p in a.runs)})
+    if not names:
+        raise SystemExit(f"no run files in {rundir} match {a.runs}")
+    meta = {r["run"]: r for r in csv.DictReader(open(d / "sweep_runs.csv"))} if (d / "sweep_runs.csv").is_file() else {}
+    probs = {p["task_id"]: p for p in load(a.dataset)}
+    neg_rows = read_jsonl(rundir / "none.jsonl")
+    runs = {n: read_jsonl(rundir / f"{n}.jsonl") for n in names}
+    if a.limit:
+        keep = {r["task_id"] for r in neg_rows[:a.limit]}
+        neg_rows = [r for r in neg_rows if r["task_id"] in keep]
+        runs = {n: [r for r in rs if r["task_id"] in keep] for n, rs in runs.items()}
+    print(f"runs: {', '.join(names)}")
+
+    para = Paraphraser(a.paraphraser, a.cache or d / "paraphrase_cache.jsonl", a.batch_size, a.max_new_tokens)
+    all_codes = [r["code"] for r in neg_rows] + [r["code"] for rs in runs.values() for r in rs]
+    para.paraphrase_many(all_codes, log=lambda s: print(s, flush=True))
+
+    def paraphrased(rows):
+        out = para.paraphrase_many([r["code"] for r in rows], log=lambda s: None)
+        return [(p if p is not None else r["code"]) for r, p in zip(rows, out)], [p is not None for p in out]
+
+    neg_codes, neg_ok = paraphrased(neg_rows)
+    neg_tasks = [r["task_id"] for r in neg_rows]
+    neg_pass = {}
+    if not a.no_exec:
+        neg_pass = {t: ok for t, (ok, _) in zip(neg_tasks, run_many(neg_codes, [probs[t] for t in neg_tasks]))}
+    print(f"negatives: {sum(neg_ok)}/{len(neg_ok)} paraphrased validly"
+          + (f", Pass@1 after paraphrase {sum(neg_pass.values()) / len(neg_pass):.3f}" if neg_pass else ""))
+
+    per_run, z_store, rows_csv = {}, {}, []
+    for n, rows in runs.items():
+        score = make_detector(rows[0]["wm"], source=str(rundir / f"{n}.jsonl"))
+        pos_codes, pos_ok = paraphrased(rows)
+        tasks = [r["task_id"] for r in rows]
+        zp = [score(c) for c in pos_codes]
+        zn = [score(c) for c in neg_codes]
+        m = det_metrics(zp, zn, a.n_boot)
+        res = {"parse_rate": round(sum(pos_ok) / len(pos_ok), 4), "auroc": m}
+        if not a.no_exec:
+            ran = run_many(pos_codes, [probs[t] for t in tasks])
+            ok = {t: o for t, (o, _) in zip(tasks, ran)}
+            res["pass@1_after_paraphrase"] = round(sum(ok.values()) / len(ok), 4)
+            keep = [i for i, t in enumerate(tasks) if ok[t]]
+            keep_n = [i for i, t in enumerate(neg_tasks) if neg_pass.get(t)]
+            res["auroc_working_paraphrases"] = det_metrics([zp[i] for i in keep], [zn[i] for i in keep_n], a.n_boot)
+        per_run[n] = res
+        z_store[n] = {"paraphrase": {"pos": dict(zip(tasks, zp)), "neg_model": dict(zip(neg_tasks, zn))}}
+        wm = rows[0]["wm"]
+        mr = meta.get(n, {})
+        rows_csv.append({"run": n, "method": wm["method"], "delta": wm["delta"], "key": wm["key"],
+                         "pass@1": mr.get("pass@1", ""), "auroc_paraphrase": m.get("auroc")})
+        print(f"{n:30s} AUROC after paraphrase {m.get('auroc')}  parse {res['parse_rate']}"
+              + (f"  Pass@1 after {res['pass@1_after_paraphrase']}" if "pass@1_after_paraphrase" in res else ""),
+              flush=True)
+
+    # files for compare.py --suffix _paraphrase (Pass@1 comparisons use the original, unattacked runs)
+    with open(d / "sweep_runs_paraphrase.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows_csv[0]))
+        w.writeheader()
+        w.writerows(rows_csv)
+    (d / "sweep_z_paraphrase.json").write_text(json.dumps(z_store))
+    if (d / "sweep_pass.json").is_file():
+        (d / "sweep_pass_paraphrase.json").write_text((d / "sweep_pass.json").read_text())
+
+    # summary per configuration
+    groups: dict[tuple, list[str]] = {}
+    for r in rows_csv:
+        groups.setdefault((r["method"], float(r["delta"])), []).append(r["run"])
+    lines = [f"# Detection after LLM paraphrasing ({a.paraphraser}, prompt {para_prompt_version()})", "",
+             f"Negatives: unwatermarked run, paraphrased the same way ({sum(neg_ok)}/{len(neg_ok)} valid"
+             + (f", Pass@1 after paraphrase {sum(neg_pass.values()) / len(neg_pass):.3f}" if neg_pass else "") + ").", "",
+             "| method | δ | keys | AUROC after paraphrase [95% CI] | parse rate | Pass@1 after paraphrase | "
+             "AUROC, working paraphrases only |", "|---|---|---|---|---|---|---|"]
+    for (method, delta), ns in sorted(groups.items()):
+        pt, ci = key_averaged_auroc_ci([z_store[n]["paraphrase"] for n in ns], "neg_model", a.n_boot)
+        pr = statistics.mean(per_run[n]["parse_rate"] for n in ns)
+        pa = [per_run[n].get("pass@1_after_paraphrase") for n in ns]
+        aw = [per_run[n].get("auroc_working_paraphrases", {}).get("auroc") for n in ns]
+        pa_s = f"{statistics.mean(pa):.3f}" if all(v is not None for v in pa) else "–"
+        aw_s = f"{statistics.mean(aw):.3f}" if all(v is not None for v in aw) else "–"
+        ci_s = f" [{ci[0]:.2f}, {ci[1]:.2f}]" if ci else ""
+        lines.append(f"| {method} | {delta:g} | {len(ns)} | {pt:.3f}{ci_s} | {pr:.3f} | {pa_s} | {aw_s} |")
+    (d / "paraphrase_results.json").write_text(json.dumps(per_run, indent=1))
+    (d / "paraphrase_summary.md").write_text("\n".join(lines) + "\n")
+    print("\n" + "\n".join(lines))
+    print(f"\nwrote {d / 'paraphrase_summary.md'}; paired tests: python scripts/compare.py --sweep {d} --suffix _paraphrase")
+
+
+def para_prompt_version():
+    from canonmark.paraphrase import PROMPT_VERSION
+    return PROMPT_VERSION
+
+
+if __name__ == "__main__":
+    main()

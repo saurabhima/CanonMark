@@ -84,6 +84,30 @@ Then plot the trade-off curves (Pass@1 against AUROC on clean code, and after al
 python scripts/plot_sweep.py --sweep outputs/sweep_he      # -> tradeoff.png + tradeoff.pdf
 ```
 
+To overlay several sweeps in one figure (e.g. with and without the body-start rule):
+
+```bash
+python scripts/plot_sweep.py --sweep outputs/sweep_v2 --label "CanonMark" \
+    --with "outputs/sweep_v2_body=CanonMark + body rule"
+```
+
+### LLM paraphrase attack
+
+The brief's fourth robustness test, and the one where CanonMark's exact invariance does **not** apply: an external model rewrites the code (renaming, restructuring loops and expressions, reordering statements) while keeping its behaviour. It is slow (one 8B-model generation per program), so it runs separately, on the runs you select, with a cache:
+
+```bash
+python scripts/paraphrase_eval.py --sweep outputs/sweep_v2_body --runs "canonmark_d5_*" "kgw_d2_*"
+python scripts/compare.py --sweep outputs/sweep_v2_body --suffix _paraphrase     # paired tests after paraphrasing
+```
+
+The default paraphraser is `meta-llama/Llama-3.1-8B-Instruct`, as in the brief. It is gated on Hugging Face: accept the licence and run `huggingface-cli login`, or pass `--paraphraser Qwen/Qwen2.5-7B-Instruct`. Positives and the unwatermarked negatives are paraphrased the same way (greedy, fixed prompt), and each run is scored with its own detector. `paraphrase_summary.md` reports, per configuration:
+- AUROC after paraphrasing, with a key-averaged bootstrap CI;
+- the parse rate (invalid paraphrases count as a failed attack, and the original is scored);
+- **Pass@1 after paraphrasing**, i.e. whether the attack kept the code working;
+- AUROC over **working paraphrases only**, the realistic attacker.
+
+Use `--limit N` for a quick check on the first N problems.
+
 **Paired comparisons.** To test a claim like "CanonMark δ=3 beats KGW δ=2 after all three edits", use `scripts/compare.py`. By default it pairs each CanonMark / hybrid δ with the KGW δ that has the closest Pass@1. You can also name pairs:
 
 ```bash
