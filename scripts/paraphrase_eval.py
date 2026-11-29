@@ -127,6 +127,7 @@ def main():
              + (f", Pass@1 after paraphrase {sum(neg_pass.values()) / len(neg_pass):.3f}" if neg_pass else "") + ").", "",
              "| method | δ | keys | AUROC after paraphrase [95% CI] | parse rate | Pass@1 after paraphrase | "
              "AUROC, working paraphrases only |", "|---|---|---|---|---|---|---|"]
+    summary_rows = []
     for (method, delta), ns in sorted(groups.items()):
         pt, ci = key_averaged_auroc_ci([z_store[n]["paraphrase"] for n in ns], "neg_model", a.n_boot)
         pr = statistics.mean(per_run[n]["parse_rate"] for n in ns)
@@ -136,8 +137,16 @@ def main():
         aw_s = f"{statistics.mean(aw):.3f}" if all(v is not None for v in aw) else "–"
         ci_s = f" [{ci[0]:.2f}, {ci[1]:.2f}]" if ci else ""
         lines.append(f"| {method} | {delta:g} | {len(ns)} | {pt:.3f}{ci_s} | {pr:.3f} | {pa_s} | {aw_s} |")
+        summary_rows.append({"method": method, "delta": delta, "n_keys": len(ns), "auroc": pt,
+                             "ci_lo": ci[0] if ci else "", "ci_hi": ci[1] if ci else "", "parse_rate": round(pr, 4),
+                             "pass@1_after": statistics.mean(pa) if all(v is not None for v in pa) else "",
+                             "auroc_working": statistics.mean(aw) if all(v is not None for v in aw) else ""})
     (d / "paraphrase_results.json").write_text(json.dumps(per_run, indent=1))
     (d / "paraphrase_summary.md").write_text("\n".join(lines) + "\n")
+    with open(d / "paraphrase_summary.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(summary_rows[0]))
+        w.writeheader()
+        w.writerows(summary_rows)
     print("\n" + "\n".join(lines))
     print(f"\nwrote {d / 'paraphrase_summary.md'}; paired tests: python scripts/compare.py --sweep {d} --suffix _paraphrase")
 

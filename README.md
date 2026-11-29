@@ -186,3 +186,18 @@ All scripts run on CPU (slowly) and on a single GPU. On CPU, `Qwen/Qwen2.5-Coder
 ## Related code
 
 The evaluation set-up follows CodeTracer (Guo et al., arXiv 2508.11925; https://github.com/TimeLovercc/CodeTracer). The KGW baseline follows Kirchenbauer et al. (2023). The test executor replaces CodeTracer's E2B sandbox with local subprocesses.
+
+## Report
+
+`paper/` contains an ACL-format **skeleton** for the course report: section structure, figure and table placement, notes on what each section must cover, and `refs.bib`. It contains no prose; the course forbids GenAI-written reports, so the text is yours to write. Generate the tables from your results and copy the figure in:
+
+```bash
+python scripts/make_tables.py --sweep outputs/sweep_v2 --label CanonMark \
+    --with "outputs/sweep_v2_body=CanonMark + body rule" \
+    --compare outputs/sweep_v2_body/compare.json --paraphrase outputs/sweep_v2_body
+python scripts/plot_sweep.py --sweep outputs/sweep_v2 --label CanonMark \
+    --with "outputs/sweep_v2_body=CanonMark + body rule" --out paper/figures/tradeoff
+```
+
+Then upload `paper/` into the official ACL Overleaf template, which provides `acl.sty`.
+

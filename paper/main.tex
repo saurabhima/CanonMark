@@ -1,0 +1,166 @@
+% ============================================================================================
+% Report skeleton for the ELL8299 / COL8383 / COL873 course project (ACL format).
+% Upload this file, refs.bib, tables/ and figures/ into the official ACL Overleaf template
+% (it provides acl.sty and acl_natbib.bst).
+%
+% The course forbids using GenAI tools to write the report. This file therefore contains
+% NO prose: only structure, plus comments listing what each section must establish and which
+% of your results support it. All sentences in the final report must be written by you.
+% ============================================================================================
+\documentclass[11pt]{article}
+\usepackage[final]{acl}          % "final" = non-anonymous, as the brief requires
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{xcolor}
+
+\title{TODO: your title}
+\author{TODO: full names of both group members \\ TODO: affiliation / entry numbers}
+
+\begin{document}
+\maketitle
+
+% --------------------------------------------------------------------------------------------
+\begin{abstract}
+% TODO (your words). Must contain, in ~150 words:
+%  - problem: detecting LLM-generated code after realistic edits; token-level watermarks break
+%  - idea: watermark defined on a canonical lexeme stream -> exact invariance to formatting,
+%    comment stripping and renaming; keyed HMAC green lists; learned switch
+%  - headline number: at statistically matched Pass@1 vs KGW delta=2, AUROC after all three edits
+%    0.690 vs 0.567 (+0.123 [+0.085, +0.167]), tie on clean code and on each single edit
+%  - honest limitation in one clause (clean-code strength / paraphrase result)
+\end{abstract}
+
+% --------------------------------------------------------------------------------------------
+\section{Introduction}
+% TODO. Points to make (in your words), in this order:
+%  1. Why attribution of LLM code matters (provenance, academic integrity, licensing).
+%  2. Why token-level watermarks are fragile for code: green lists seeded on raw BPE tokens;
+%     black / renaming / comment stripping change the tokens without changing the program.
+%     Cite KGW \citep{kirchenbauer2023watermark}, SWEET \citep{lee2024sweet}, CodeTracer \citep{guo2025codetracer},
+%     and the robustness study \citep{suresh2024robust}.
+%  3. Your key insight: define the watermark on a representation those edits cannot change.
+%  4. Contributions as a bullet list (canonical stream + exact invariance; keyed green function with
+%     calibrated null; learned switch / body-start rule; paired, multi-key evaluation protocol).
+%  5. One sentence on results + one on the main limitation.
+
+% --------------------------------------------------------------------------------------------
+\section{Background and Related Work}
+% TODO. Organise by mechanism, not paper by paper:
+%  - Green-red watermarking and the z-test \citep{kirchenbauer2023watermark}.
+%  - Code-specific generation-time schemes: entropy gating \citep{lee2024sweet}; syntax-aware
+%    \citep{kim2025stone}; grammar-guided \citep{jin2026gtcw}; learned policies \citep{guo2025acw,guo2025codetracer};
+%    RL fine-tuning \citep{javidnia2026swarl}; learned semantic coordinates \citep{xu2026synmark}.
+%  - Post-hoc / transformation-based: \citet{choi2026multichannel}, \citet{zhang2026rocomark}.
+%  - Attacks: paraphrasing \citep{krishna2023dipper}, watermark stealing \citep{jovanovic2024stealing}.
+%  - Position your work: closest is SynMark (learned, approximate invariance) and Multi-Channel
+%    (exact invariance but post-hoc rewriting). Yours: generation-time + exact by construction.
+
+% --------------------------------------------------------------------------------------------
+\section{Method}
+\subsection{Canonical lexeme stream}
+% TODO. Define the canonicaliser precisely (a numbered list or a small table works well):
+%  Python lexer; dropped: layout, comments, docstrings, ( ) , ; ; strings -> STR; numbers normalised;
+%  local names -> v0, v1, ... by first occurrence; kept: keywords, operators, builtins, .attr, imports.
+%  Carriers = scored lexemes; signature (def header) and import lines never scored.
+%  State the invariance property and the prefix-stability / resumability property, and why the
+%  latter is needed for generation-detection consistency. Give a worked example (HumanEval/0 stream).
+
+\subsection{Keyed green function and detection}
+% TODO. green(ctx, l) = HMAC(key, ctx || l) < gamma with ctx = previous k=3 canonical lexemes.
+%  z-test formula; repeated (ctx, lexeme) pairs counted once (explain why).
+%  Explain why the null is exactly calibrated (contrast with CodeTracer's learned, key-less green list).
+
+\subsection{Generation and the learned switch}
+% TODO. Logits processor: top-k candidates -> first new carrier lexeme -> +delta if green and switch on.
+%  Switch: small MLP over canonical context; supervised labels (entropy vs flippable); trained on the
+%  model's own MBPP-train code. Body-start rule. (Mention RL only if you ran it.)
+
+% --------------------------------------------------------------------------------------------
+\section{Experimental Setup}
+% TODO. Make every setting reproducible:
+%  - Model: Qwen2.5-Coder-1.5B-Instruct \citep{hui2024qwen25coder}; decoding T=0.2, top-p 0.95, 512 tokens.
+%  - Data: MBPP-train for switch training only \citep{austin2021mbpp}; evaluation on HumanEval \citep{chen2021codex}
+%    (+ MBPP-test / HumanEvalPack \citep{muennighoff2023octopack} if run).
+%  - Baselines: no watermark; KGW on raw tokens (delta 1,2,3); CodeTracer if reproduced.
+%  - Metrics: Pass@1, syntax-error rate, AUROC vs unwatermarked output (and vs human references),
+%    TPR@5%FPR.
+%  - Attacks: black, comment/docstring stripping, consistent renaming of locals, all three, LLM paraphrase.
+%  - Statistics: 5 keys; per-problem seeding (common random numbers); McNemar \citep{mcnemar1947};
+%    paired bootstrap \citep{efron1993bootstrap}; Holm correction \citep{holm1979}.
+
+% --------------------------------------------------------------------------------------------
+\section{Results}
+\subsection{Detection--functionality trade-off}
+% TODO. Discuss Figure 1 and Table 1. Supported claims (sweep_v2, sweep_v2_body, 5 keys):
+%  - CanonMark AUROC is identical clean and after every edit, for every delta and key.
+%  - KGW: clean 0.704 (delta 2) drops to 0.567 after all three edits.
+%  - Matched Pass@1 (paired, Holm): CanonMark+body delta 5 vs KGW delta 2: Pass@1 -0.035 (n.s.),
+%    clean -0.014 (n.s.), single edits n.s., all three +0.123 [+0.085,+0.167].
+%  - Without the rule, delta 4 vs KGW delta 2: all three +0.101; clean -0.035 (n.s.).
+%  NOT supported: "better than KGW on clean code" (KGW delta 3 reaches 0.818 clean);
+%  "free": every config costs significant Pass@1 vs no watermark (McNemar).
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/tradeoff.pdf}
+  \caption{TODO: your caption.}
+  \label{fig:tradeoff}
+\end{figure*}
+\input{tables/results}
+
+\subsection{Paired comparisons}
+% TODO. Table 2 (compare.tex). Explain bold = significant after Holm.
+\input{tables/compare}
+
+\subsection{Robustness to LLM paraphrasing}
+% TODO. Table 3 once paraphrase_eval finishes. Report: AUROC after paraphrase, Pass@1 after
+%  paraphrase, AUROC on working paraphrases. Interpret honestly: exact invariance does not apply.
+% \input{tables/paraphrase}
+
+\subsection{Ablations}
+% TODO. Supported findings:
+%  - Body-start rule (paired, same delta): Pass@1 +0.057 / +0.052 (sig.), AUROC -0.038 / -0.042 (sig.);
+%    at matched Pass@1 the rule gives the better curve (cite the cross-sweep test if you ran it).
+%  - Switch label / training data (entropy-refs vs entropy-own vs flippable-own): no significant
+%    difference (all p_holm = 1.0); entropy-own raises mean z (0.69 -> 0.90) but not AUROC.
+%  - Weighted detection: no effect (|dAUROC| <= 0.005).
+%  - Per-problem seeding: paired CIs ~2-3x narrower; key-to-key spread remains (watermark-driven).
+
+% --------------------------------------------------------------------------------------------
+\section{Analysis}
+% TODO. Pick 2-3, each backed by a number:
+%  - Capacity: ~14 carriers per function; model uncertain at 6.8% of carriers in its own code;
+%    explains modest single-function AUROC; z grows with sqrt(#functions).
+%  - Key sensitivity: diagnose_key on key-c (24 key-specific breaks vs 3 and 8; 9 at non-carriers =
+%    sampling noise; dominant pattern = body-start intrusion) -> motivated the rule and the seeding fix.
+%  - Calibration: per-key null drift (CanonMark k=3 +-0.15 vs raw KGW up to +-0.8).
+%  - Stealability vs context length k (if you measured it).
+
+% --------------------------------------------------------------------------------------------
+\section{Limitations}
+% TODO. Be explicit (graders value this; negative results are welcome per the brief):
+%  capacity / short functions; clean-code strength below KGW; paraphrase; carrier-targeted rewrites
+%  (a<b -> b>a); Python-only canonicaliser; one model size; stealability at small k; key-dependent damage.
+
+\section{Conclusion}
+% TODO.
+
+% --------------------------------------------------------------------------------------------
+\section*{Acknowledgements}
+% TODO. Be honest about tools used, as the brief asks ("Be honest in your work"): e.g. which parts of
+% the code were written with AI assistance, and that the report text was written by you. Cite the
+% public code you adapted (CodeTracer repository).
+
+\bibliography{refs}
+\bibliographystyle{acl_natbib}
+
+\appendix
+\section{Reproducibility}
+% TODO. Repository URL, exact commands (README), hardware, run time, seeds, keys.
+
+\end{document}
