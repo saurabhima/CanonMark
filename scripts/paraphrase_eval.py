@@ -45,6 +45,9 @@ def parse():
     ap.add_argument("--cache", help="paraphrase cache file (default: <sweep>/paraphrase_cache.jsonl)")
     ap.add_argument("--n_boot", type=int, default=1000)
     ap.add_argument("--limit", type=int, default=0, help="only the first N problems (quick check)")
+    ap.add_argument("--no_restore_names", action="store_true",
+                    help="keep the paraphraser's renaming of top-level functions (by default the original names are "
+                         "restored: renaming the entry function only breaks the API and is not a meaningful attack)")
     ap.add_argument("--no_exec", action="store_true", help="skip running tests on paraphrased code")
     return ap.parse_args()
 
@@ -71,9 +74,21 @@ def main():
     all_codes = [r["code"] for r in neg_rows] + [r["code"] for rs in runs.values() for r in rs]
     para.paraphrase_many(all_codes, log=lambda s: print(s, flush=True))
 
+    restored = {"programs": 0, "names": 0}
+
     def paraphrased(rows):
         out = para.paraphrase_many([r["code"] for r in rows], log=lambda s: None)
-        return [(p if p is not None else r["code"]) for r, p in zip(rows, out)], [p is not None for p in out]
+        codes = []
+        for r, p in zip(rows, out):
+            if p is None:
+                codes.append(r["code"])                       # failed attack: score the original
+                continue
+            if not a.no_restore_names:
+                p, n = restore_top_level_names(r["code"], p)
+                restored["programs"] += n > 0
+                restored["names"] += n
+            codes.append(p)
+        return codes, [p is not None for p in out]
 
     neg_codes, neg_ok = paraphrased(neg_rows)
     neg_tasks = [r["task_id"] for r in neg_rows]
@@ -84,6 +99,8 @@ def main():
         orig_results = run_many([r["code"] for r in neg_rows], [probs[t] for t in neg_tasks])
         failure_report([r["code"] for r in neg_rows], neg_codes, neg_ok, neg_tasks, orig_results, neg_results,
                        probs, d / "paraphrase_failures.md")
+    if not a.no_restore_names:
+        print(f"restored original top-level names in {restored['programs']} paraphrased negatives")
     print(f"negatives: {sum(neg_ok)}/{len(neg_ok)} paraphrased validly"
           + (f", Pass@1 after paraphrase {sum(neg_pass.values()) / len(neg_pass):.3f}" if neg_pass else ""))
 
@@ -95,7 +112,11 @@ def main():
         zp = [score(c) for c in pos_codes]
         zn = [score(c) for c in neg_codes]
         m = det_metrics(zp, zn, a.n_boot)
-        res = {"parse_rate": round(sum(pos_ok) / len(pos_ok), 4), "auroc": m}
+        # paraphrase followed by the three cheap edits (black + comment stripping + renaming)
+        zp2 = [score(edited(c)) for c in pos_codes]
+        zn2 = [score(edited(c)) for c in neg_codes]
+        m2 = det_metrics(zp2, zn2, a.n_boot)
+        res = {"parse_rate": round(sum(pos_ok) / len(pos_ok), 4), "auroc": m, "auroc_paraphrase_all_three": m2}
         if not a.no_exec:
             ran = run_many(pos_codes, [probs[t] for t in tasks])
             ok = {t: o for t, (o, _) in zip(tasks, ran)}
@@ -104,12 +125,14 @@ def main():
             keep_n = [i for i, t in enumerate(neg_tasks) if neg_pass.get(t)]
             res["auroc_working_paraphrases"] = det_metrics([zp[i] for i in keep], [zn[i] for i in keep_n], a.n_boot)
         per_run[n] = res
-        z_store[n] = {"paraphrase": {"pos": dict(zip(tasks, zp)), "neg_model": dict(zip(neg_tasks, zn))}}
+        z_store[n] = {"paraphrase": {"pos": dict(zip(tasks, zp)), "neg_model": dict(zip(neg_tasks, zn))},
+                      "paraphrase_all_three": {"pos": dict(zip(tasks, zp2)), "neg_model": dict(zip(neg_tasks, zn2))}}
         wm = rows[0]["wm"]
         mr = meta.get(n, {})
         rows_csv.append({"run": n, "method": wm["method"], "delta": wm["delta"], "key": wm["key"],
                          "pass@1": mr.get("pass@1", ""), "auroc_paraphrase": m.get("auroc")})
-        print(f"{n:30s} AUROC after paraphrase {m.get('auroc')}  parse {res['parse_rate']}"
+        print(f"{n:30s} AUROC after paraphrase {m.get('auroc')}  (+ all three edits {m2.get('auroc')})  "
+              f"parse {res['parse_rate']}"
               + (f"  Pass@1 after {res['pass@1_after_paraphrase']}" if "pass@1_after_paraphrase" in res else ""),
               flush=True)
 
@@ -127,22 +150,31 @@ def main():
     for r in rows_csv:
         groups.setdefault((r["method"], float(r["delta"])), []).append(r["run"])
     lines = [f"# Detection after LLM paraphrasing ({a.paraphraser}, prompt {para_prompt_version()})", "",
+             ("Original top-level function names restored after paraphrasing (the paraphraser often renamed the "
+              f"entry function, which only breaks the API): {restored['programs']} programs, "
+              f"{restored['names']} names." if not a.no_restore_names else
+              "Paraphraser output used as is (--no_restore_names)."), "",
              f"Negatives: unwatermarked run, paraphrased the same way ({sum(neg_ok)}/{len(neg_ok)} valid"
              + (f", Pass@1 after paraphrase {sum(neg_pass.values()) / len(neg_pass):.3f}" if neg_pass else "") + ").", "",
-             "| method | δ | keys | AUROC after paraphrase [95% CI] | parse rate | Pass@1 after paraphrase | "
-             "AUROC, working paraphrases only |", "|---|---|---|---|---|---|---|"]
+             "| method | δ | keys | AUROC after paraphrase [95% CI] | AUROC after paraphrase + all three edits "
+             "[95% CI] | parse rate | Pass@1 after paraphrase | AUROC, working paraphrases only |",
+             "|---|---|---|---|---|---|---|---|"]
     summary_rows = []
     for (method, delta), ns in sorted(groups.items()):
         pt, ci = key_averaged_auroc_ci([z_store[n]["paraphrase"] for n in ns], "neg_model", a.n_boot)
+        pt2, ci2 = key_averaged_auroc_ci([z_store[n]["paraphrase_all_three"] for n in ns], "neg_model", a.n_boot)
         pr = statistics.mean(per_run[n]["parse_rate"] for n in ns)
         pa = [per_run[n].get("pass@1_after_paraphrase") for n in ns]
         aw = [per_run[n].get("auroc_working_paraphrases", {}).get("auroc") for n in ns]
         pa_s = f"{statistics.mean(pa):.3f}" if all(v is not None for v in pa) else "–"
         aw_s = f"{statistics.mean(aw):.3f}" if all(v is not None for v in aw) else "–"
         ci_s = f" [{ci[0]:.2f}, {ci[1]:.2f}]" if ci else ""
-        lines.append(f"| {method} | {delta:g} | {len(ns)} | {pt:.3f}{ci_s} | {pr:.3f} | {pa_s} | {aw_s} |")
+        ci2_s = f" [{ci2[0]:.2f}, {ci2[1]:.2f}]" if ci2 else ""
+        lines.append(f"| {method} | {delta:g} | {len(ns)} | {pt:.3f}{ci_s} | {pt2:.3f}{ci2_s} | {pr:.3f} | {pa_s} | {aw_s} |")
         summary_rows.append({"method": method, "delta": delta, "n_keys": len(ns), "auroc": pt,
-                             "ci_lo": ci[0] if ci else "", "ci_hi": ci[1] if ci else "", "parse_rate": round(pr, 4),
+                             "ci_lo": ci[0] if ci else "", "ci_hi": ci[1] if ci else "",
+                             "auroc_edits": pt2, "ci_lo_edits": ci2[0] if ci2 else "", "ci_hi_edits": ci2[1] if ci2 else "",
+                             "parse_rate": round(pr, 4),
                              "pass@1_after": statistics.mean(pa) if all(v is not None for v in pa) else "",
                              "auroc_working": statistics.mean(aw) if all(v is not None for v in aw) else ""})
     (d / "paraphrase_results.json").write_text(json.dumps(per_run, indent=1))
@@ -153,6 +185,52 @@ def main():
         w.writerows(summary_rows)
     print("\n" + "\n".join(lines))
     print(f"\nwrote {d / 'paraphrase_summary.md'}; paired tests: python scripts/compare.py --sweep {d} --suffix _paraphrase")
+
+
+def edited(code: str) -> str:
+    """Paraphrase followed by the cheap edits; unchanged if the edits cannot be applied."""
+    from canonmark.attacks import all_three
+    out = all_three(code) if code.strip() else None
+    return out if out is not None else code
+
+
+def restore_top_level_names(orig: str, para: str) -> tuple[str, int]:
+    """Give the paraphrase's top-level functions/classes back their original names, matched by position.
+    Applied only when both define the same number of top-level definitions. Returns (code, names restored)."""
+    import ast
+    import io
+    import tokenize
+
+    def defs(code):
+        try:
+            tree = ast.parse(code)
+        except (SyntaxError, ValueError):
+            return None
+        return [n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
+
+    do, dp = defs(orig), defs(para)
+    if not do or dp is None or len(do) != len(dp):
+        return para, 0
+    mapping = {p: o for o, p in zip(do, dp) if o != p}
+    if not mapping:
+        return para, 0
+    try:
+        toks = list(tokenize.generate_tokens(io.StringIO(para).readline))
+    except (tokenize.TokenError, SyntaxError):
+        return para, 0
+    new, prev = [], None
+    for t in toks:
+        if t.type == tokenize.NAME and t.string in mapping and prev != ".":
+            t = t._replace(string=mapping[t.string])
+        new.append(t)
+        if t.type not in (tokenize.NL, tokenize.COMMENT, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT):
+            prev = t.string
+    out = tokenize.untokenize(new)
+    try:
+        ast.parse(out)
+    except SyntaxError:
+        return para, 0
+    return out, len(mapping)
 
 
 def _top_level_defs(code: str) -> set[str]:

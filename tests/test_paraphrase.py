@@ -61,3 +61,18 @@ def test_plot_overlay(tmp_path):
     assert r.returncode == 0, r.stderr
     assert out.with_suffix(".png").stat().st_size > 10_000 and out.with_suffix(".pdf").is_file()
     assert "warning" not in r.stdout              # 3 series: within the validated palette
+
+
+def test_restore_top_level_names():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("pe", ROOT / "scripts" / "paraphrase_eval.py")
+    pe = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pe)
+    orig = "def f(n):\n    return 1 if n < 2 else n * f(n - 1)\n\ndef g(x):\n    return f(x)\n"
+    para = "def fact(k):\n    return 1 if k < 2 else k * fact(k - 1)\n\ndef wrapper(y):\n    return fact(y)\n"
+    out, n = pe.restore_top_level_names(orig, para)
+    assert n == 2 and "def f(k)" in out and "k * f(k - 1)" in out and "return f(y)" in out
+    # attribute access with the same name is untouched; different numbers of definitions -> unchanged
+    out, n = pe.restore_top_level_names("def f(a):\n    return a\n", "def h(a):\n    return a.h\n")
+    assert n == 1 and "return a.h" in out and out.startswith("def f(")
+    assert pe.restore_top_level_names("def f():\n    pass\n", "def a():\n    pass\n\ndef b():\n    pass\n")[1] == 0
