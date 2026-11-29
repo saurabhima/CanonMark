@@ -101,12 +101,21 @@ def compare_table(entries):
 
 
 def paraphrase_table(rows):
-    lines = [r"\begin{table}[t]", r"\centering", r"\small", r"\begin{tabular}{lccc}", r"\toprule",
-             r"Method & AUROC & Pass@1 after & AUROC (working) \\", r"\midrule"]
+    edits = any(r.get("auroc_edits") not in (None, "") for r in rows)
+    cols = "lc" + ("c" if edits else "") + "cc"
+    head = "Method & Paraphrase" + (" & + all three edits" if edits else "") + r" & Pass@1 after & AUROC (working) \\"
+    lines = [r"\begin{table}[t]", r"\centering", r"\small", r"\begin{tabular}{" + cols + "}", r"\toprule", head,
+             r"\midrule"]
     for r in rows:
         name = f"{NAMES.get(r['method'], r['method'])} $\\delta$={float(r['delta']):g}"
         ci = f"{{\\scriptsize\\,[{f(r['ci_lo'], 2)},{f(r['ci_hi'], 2)}]}}" if r.get("ci_lo") not in ("", None) else ""
-        lines.append(f"{name} & {f(r['auroc'])}{ci} & {f(r['pass@1_after'])} & {f(r['auroc_working'])} \\\\")
+        cells = [f"{f(r['auroc'])}{ci}"]
+        if edits:
+            ci2 = (f"{{\\scriptsize\\,[{f(r['ci_lo_edits'], 2)},{f(r['ci_hi_edits'], 2)}]}}"
+                   if r.get("ci_lo_edits") not in ("", None) else "")
+            cells.append(f"{f(r.get('auroc_edits'))}{ci2}")
+        cells += [f(r["pass@1_after"]), f(r["auroc_working"])]
+        lines.append(f"{name} & " + " & ".join(cells) + r" \\")
     lines += [r"\bottomrule", r"\end{tabular}", r"\caption{TODO: write your own caption.}",
               r"\label{tab:paraphrase}", r"\end{table}"]
     return "\n".join(lines) + "\n"

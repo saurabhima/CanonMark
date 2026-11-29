@@ -16,6 +16,7 @@
 \usepackage{amsmath}
 \usepackage{amssymb}
 \usepackage{multirow}
+\usepackage{makecell}
 \usepackage{xcolor}
 
 \newcommand{\cm}{\textsc{CanonMark}}
@@ -33,7 +34,7 @@
 
 % -----------------------------------------------------------------------------
 \begin{abstract}
-Generation-time watermarks for code LLMs bias the model towards a keyed ``green'' subset of tokens and detect it with a statistical test. Existing schemes seed and score this bias on the model's raw subword tokens, so routine edits that leave a program unchanged---reformatting, removing comments, renaming variables---also change the evidence the detector relies on. We present \cm, a watermark defined on a \emph{canonical lexeme stream}: a deterministic view of the code in which layout, comments, docstrings and local names are normalised away, and only keywords, operators, built-ins and API names carry the signal. By construction, the detection statistic is \emph{exactly} unchanged by formatting, comment stripping and consistent renaming. Green lists come from a keyed HMAC, which makes the null distribution exactly calibrated, and a small learned switch decides where to embed. On HumanEval with Qwen2.5-Coder-1.5B-Instruct, five keys and paired statistics, \cm{} matches a token-level KGW watermark at statistically indistinguishable Pass@1 on clean code and after each single edit, and is far more detectable after combined edits (AUROC 0.690 vs.\ 0.567, $\Delta = +0.123$ [+0.085, +0.167]; at a stronger setting with identical Pass@1, 0.756 vs.\ 0.611, $\Delta = +0.145$). KGW remains stronger on unedited code at high bias, and \cm{} offers no guarantee against LLM paraphrasing.
+Generation-time watermarks for code LLMs bias the model towards a keyed ``green'' subset of tokens and detect it with a statistical test. Existing schemes seed and score this bias on the model's raw subword tokens, so routine edits that leave a program unchanged---reformatting, removing comments, renaming variables---also change the evidence the detector relies on. We present \cm, a watermark defined on a \emph{canonical lexeme stream}: a deterministic view of the code in which layout, comments, docstrings and local names are normalised away, and only keywords, operators, built-ins and API names carry the signal. By construction, the detection statistic is \emph{exactly} unchanged by formatting, comment stripping and consistent renaming. Green lists come from a keyed HMAC, which makes the null distribution exactly calibrated, and a small learned switch decides where to embed. On HumanEval with Qwen2.5-Coder-1.5B-Instruct, five keys and paired statistics, \cm{} matches a token-level KGW watermark at statistically indistinguishable Pass@1 on clean code and after each single edit, and is far more detectable after combined edits (AUROC 0.690 vs.\ 0.567, $\Delta = +0.123$ [+0.085, +0.167]; at a stronger setting with identical Pass@1, 0.756 vs.\ 0.611, $\Delta = +0.145$). KGW remains stronger on unedited code at high bias, and LLM paraphrasing removes most of both watermarks (AUROC 0.57 vs.\ 0.61); when the paraphrase is followed by the cheap edits, only \cm{} retains a signal above chance.
 \end{abstract}
 
 % -----------------------------------------------------------------------------
@@ -216,9 +217,30 @@ The other pairings show where KGW is stronger. At strong bias (\cm{} $\delta{=}5
 \subsection{Robustness to LLM paraphrasing}
 \label{sec:paraphrase}
 
-% TODO: fill in once scripts/paraphrase_eval.py has finished (paraphrase_summary.md), e.g. with
-%   python scripts/make_tables.py ... --paraphrase outputs/sweep_v2_body   and \input{tables/paraphrase}
-We paraphrase each watermarked program and each unwatermarked negative with Llama-3.1-8B-Instruct \citep{dubey2024llama3} (greedy decoding; instruction: preserve behaviour and function signatures, rename variables, restructure loops and expressions, reorder independent statements). Paraphrases that are not valid Python count as failed attacks. We report AUROC after paraphrasing, Pass@1 of the paraphrased code, and AUROC restricted to paraphrases that still pass their tests, since a rewrite that breaks the program is not a successful removal of the watermark. \textbf{TODO: results.} Paraphrasing can change carriers themselves (e.g.\ \texttt{for}$\to$\texttt{while}, \texttt{sorted}$\to$\texttt{.sort()}), so \cm's exact invariance does not apply here.
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{3pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lccc}
+\toprule
+ & Paraphrase & \makecell{Paraphrase\\+ all three edits} & \makecell{Pass@1\\after} \\
+\midrule
+\cm{}+rule $\delta$=5 & 0.568\ci{.54}{.60} & 0.568\ci{.54}{.60} & 0.563 \\
+KGW $\delta$=2 & 0.606\ci{.58}{.63} & 0.530\ci{.50}{.56} & 0.577 \\
+\midrule
+$\Delta$ (paired) & $-$0.038\ci{-.08}{+.00} & +0.037\ci{-.00}{+.08} & \\
+\bottomrule
+\end{tabular}}
+\caption{AUROC after paraphrasing with Llama-3.1-8B-Instruct (five keys; brackets: 95\% bootstrap CI). Negatives are paraphrased in the same way. Neither paired difference is significant ($p_{\text{Holm}}{=}0.11$ for both).}
+\label{tab:paraphrase}
+\end{table}
+
+We paraphrase every watermarked program and every unwatermarked negative with Llama-3.1-8B-Instruct \citep{dubey2024llama3}, using greedy decoding. The instruction asks the model to preserve behaviour and function signatures while renaming variables, restructuring loops and expressions, and reordering independent statements. Despite the instruction, the paraphraser renamed the entry function in 82\% of the programs, which breaks every test without changing the algorithm. Since an attacker who wants working code must keep the function's name, we restore the original names of top-level definitions after paraphrasing; this leaves \cm's canonical stream unchanged. With the names restored, the attack largely preserves behaviour: the unwatermarked code passes 64.0\% of problems after paraphrasing, against 69.5\% before. We also evaluate the paraphrase followed by the three cheap edits, a natural combination for an attacker.
+
+Table~\ref{tab:paraphrase} shows that paraphrasing removes most of both watermarks: AUROC falls to 0.568 for \cm{} and 0.606 for KGW, and the paired difference is not significant. This is the expected limit of our approach. A paraphrase rewrites the carriers themselves (e.g.\ \texttt{for}$\to$\texttt{while}, \texttt{sorted}$\to$\texttt{.sort()}), so the canonical invariance gives no protection.
+
+Adding the cheap edits after paraphrasing is revealing. KGW drops to chance (0.530, CI including 0.5), whereas \cm{} is unchanged at 0.568 (CI excluding 0.5). KGW's residual signal after paraphrasing therefore lies largely in tokens that the edits remove, such as the docstrings and comments the paraphraser copies verbatim and the original formatting. \cm's small residue lies in carriers the paraphraser left untouched. The paired difference after the combined attack (+0.037 [$-0.004$, +0.078]) is not significant, so we read this as suggestive rather than conclusive. Restricted to paraphrases that still pass their tests, the AUROCs are 0.531 (\cm) and 0.592 (KGW).
 
 \subsection{Ablations}
 \label{sec:ablations}
@@ -255,7 +277,7 @@ Canonicalisation makes contexts repeat. With $k{=}2$, the 50 most frequent canon
 \setlength\itemsep{0pt}
 \item \textbf{Clean-code strength.} At strong bias, KGW is more detectable than \cm{} on unedited code, because it scores several times more positions (every token rather than about 14 carriers per function).
 \item \textbf{Capacity.} Short functions carry few carriers, so reliable single-function detection at a strict threshold is out of reach; practical use needs aggregation over several functions.
-\item \textbf{Paraphrasing and targeted rewrites.} Rewrites that change carriers (paraphrasing, \texttt{a<b}$\to$\texttt{b>a}) are not covered by the invariance. Normalising known equivalences in the canonicaliser would turn some of them into no-ops.
+\item \textbf{Paraphrasing and targeted rewrites.} Rewrites that change carriers are not covered by the invariance: LLM paraphrasing reduces \cm{} to AUROC 0.568, no better than KGW (\S\ref{sec:paraphrase}), and targeted rewrites such as \texttt{a<b}$\to$\texttt{b>a} would act similarly. Normalising known equivalences in the canonicaliser would turn some of them into no-ops. Our paraphrase evaluation uses a single paraphraser and prompt, and restores function names after paraphrasing.
 \item \textbf{Functionality cost.} All settings with useful detection cost Pass@1 significantly, and the cost depends on the key.
 \item \textbf{Scope.} One model size, one benchmark for the main results, and a Python-only canonicaliser. % TODO: update if you add MBPP-test / OpenCoder / Java.
 \item \textbf{Baselines.} We compare against KGW. % TODO: CodeTracer, the baseline named in the brief, was / was not reproduced.
@@ -264,7 +286,7 @@ Canonicalisation makes contexts repeat. With $k{=}2$, the 50 most frequent canon
 % -----------------------------------------------------------------------------
 \section{Conclusion}
 
-Defining a code watermark on a canonical lexeme stream, rather than on raw subword tokens, makes it exactly invariant to formatting, comment stripping and renaming, while keyed HMAC green lists keep detection exactly calibrated and independent of the LLM and the prompt. At matched functionality, \cm{} equals a token-level watermark on clean and singly edited code and is markedly more detectable once edits combine. Raising capacity (more carriers, distortion-free sampling on carriers) and closing the gap on paraphrasing are the natural next steps.
+Defining a code watermark on a canonical lexeme stream, rather than on raw subword tokens, makes it exactly invariant to formatting, comment stripping and renaming, while keyed HMAC green lists keep detection exactly calibrated and independent of the LLM and the prompt. At matched functionality, \cm{} equals a token-level watermark on clean and singly edited code and is markedly more detectable once edits combine. Paraphrasing by an LLM removes most of either watermark; after paraphrasing combined with the cheap edits, only \cm{} keeps a (small) signal above chance. Raising capacity (more carriers, distortion-free sampling on carriers) and making carriers survive paraphrasing are the natural next steps.
 
 % -----------------------------------------------------------------------------
 \section*{Acknowledgements}
