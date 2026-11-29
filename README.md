@@ -100,7 +100,7 @@ python scripts/paraphrase_eval.py --sweep outputs/sweep_v2_body --runs "canonmar
 python scripts/compare.py --sweep outputs/sweep_v2_body --suffix _paraphrase     # paired tests after paraphrasing
 ```
 
-The default paraphraser is `meta-llama/Llama-3.1-8B-Instruct`, as in the brief. It is gated on Hugging Face: accept the licence and run `huggingface-cli login`, or pass `--paraphraser Qwen/Qwen2.5-7B-Instruct`. Positives and the unwatermarked negatives are paraphrased the same way (greedy, fixed prompt), and each run is scored with its own detector. `paraphrase_summary.md` reports, per configuration:
+The default paraphraser is `meta-llama/Llama-3.1-8B-Instruct`, as in the brief. It is gated on Hugging Face: accept the licence and run `hf auth login`, or pass `--paraphraser Qwen/Qwen2.5-7B-Instruct`. Positives and the unwatermarked negatives are paraphrased the same way (greedy, fixed prompt), and each run is scored with its own detector. `paraphrase_summary.md` reports, per configuration:
 - AUROC after paraphrasing, with a key-averaged bootstrap CI;
 - the parse rate (invalid paraphrases count as a failed attack, and the original is scored);
 - **Pass@1 after paraphrasing**, i.e. whether the attack kept the code working;

@@ -57,7 +57,7 @@ class Paraphraser:
             raise SystemExit(
                 f"Could not load paraphraser {self.model_name!r}: {e}\n"
                 "Llama models are gated on Hugging Face: accept the licence on the model page and log in "
-                "(huggingface-cli login), or use an ungated model, e.g. --paraphraser Qwen/Qwen2.5-7B-Instruct.")
+                "(hf auth login), or use an ungated model, e.g. --paraphraser Qwen/Qwen2.5-7B-Instruct.")
         tok.padding_side = "left"
         if tok.pad_token is None:
             tok.pad_token = tok.eos_token

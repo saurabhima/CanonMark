@@ -1,5 +1,6 @@
 torch
 transformers
+huggingface_hub>=1.0   # provides the `hf` command (hf auth login); the old huggingface-cli command no longer exists
 black
 human-eval
 numpy
