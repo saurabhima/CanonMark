@@ -4,3 +4,9 @@ __pycache__/
 outputs/
 data/*.jsonl
 .pytest_cache/
+paper/canonmark_draft.pdf
+paper/*.aux
+paper/*.log
+paper/*.bbl
+paper/*.blg
+paper/*.out

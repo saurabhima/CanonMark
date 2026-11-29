@@ -189,15 +189,15 @@ The evaluation set-up follows CodeTracer (Guo et al., arXiv 2508.11925; https://
 
 ## Report
 
-`paper/` contains an ACL-format **skeleton** for the course report: section structure, figure and table placement, notes on what each section must cover, and `refs.bib`. It contains no prose; the course forbids GenAI-written reports, so the text is yours to write. Generate the tables from your results and copy the figure in:
+`paper/` holds the ACL-format report draft (`main.tex`, `refs.bib`, `figures/tradeoff.pdf`), written after the instructors withdrew the ban on GenAI tools for the report. AI assistance is disclosed in the acknowledgements. Items still to fill in or check are marked `TODO` / `VERIFY`: author names, the model name, the paraphrase results, and the CodeTracer baseline status.
+
+- Compile locally: copy `acl.sty` and `acl_natbib.bst` from https://github.com/acl-org/acl-style-files into `paper/`, then run `pdflatex main && bibtex main && pdflatex main && pdflatex main`. Or upload `paper/` into the official ACL Overleaf template.
+- Regenerate the figure and the tables from your own outputs:
 
 ```bash
+python scripts/plot_sweep.py --sweep outputs/sweep_v2 --label CanonMark \
+    --with "outputs/sweep_v2_body=CanonMark + body rule" --out paper/figures/tradeoff
 python scripts/make_tables.py --sweep outputs/sweep_v2 --label CanonMark \
     --with "outputs/sweep_v2_body=CanonMark + body rule" \
     --compare outputs/sweep_v2_body/compare.json --paraphrase outputs/sweep_v2_body
-python scripts/plot_sweep.py --sweep outputs/sweep_v2 --label CanonMark \
-    --with "outputs/sweep_v2_body=CanonMark + body rule" --out paper/figures/tradeoff
 ```
-
-Then upload `paper/` into the official ACL Overleaf template, which provides `acl.sty`.
-
