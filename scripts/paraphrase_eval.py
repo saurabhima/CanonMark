@@ -79,7 +79,11 @@ def main():
     neg_tasks = [r["task_id"] for r in neg_rows]
     neg_pass = {}
     if not a.no_exec:
-        neg_pass = {t: ok for t, (ok, _) in zip(neg_tasks, run_many(neg_codes, [probs[t] for t in neg_tasks]))}
+        neg_results = run_many(neg_codes, [probs[t] for t in neg_tasks])
+        neg_pass = {t: ok for t, (ok, _) in zip(neg_tasks, neg_results)}
+        orig_results = run_many([r["code"] for r in neg_rows], [probs[t] for t in neg_tasks])
+        failure_report([r["code"] for r in neg_rows], neg_codes, neg_ok, neg_tasks, orig_results, neg_results,
+                       probs, d / "paraphrase_failures.md")
     print(f"negatives: {sum(neg_ok)}/{len(neg_ok)} paraphrased validly"
           + (f", Pass@1 after paraphrase {sum(neg_pass.values()) / len(neg_pass):.3f}" if neg_pass else ""))
 
@@ -149,6 +153,52 @@ def main():
         w.writerows(summary_rows)
     print("\n" + "\n".join(lines))
     print(f"\nwrote {d / 'paraphrase_summary.md'}; paired tests: python scripts/compare.py --sweep {d} --suffix _paraphrase")
+
+
+def _top_level_defs(code: str) -> set[str]:
+    import ast
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError):
+        return set()
+    return {n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
+
+
+def failure_report(orig_codes, para_codes, para_ok, tasks, orig_results, para_results, probs, path, n_examples=6):
+    """Why does paraphrased code fail its tests? Only counts problems whose original passed."""
+    from collections import Counter
+    cats, examples = Counter(), []
+    broken = 0
+    for orig, para, valid, t, (o_ok, _), (p_ok, err) in zip(orig_codes, para_codes, para_ok, tasks,
+                                                           orig_results, para_results):
+        if not o_ok or p_ok:
+            continue
+        broken += 1
+        ep = probs[t].get("entry_point")
+        d_orig, d_para = _top_level_defs(orig), _top_level_defs(para)
+        if not valid:
+            cat = "paraphrase invalid (original code was scored)"
+        elif ep and ep not in d_para:
+            cat = f"entry function renamed or removed"
+        elif d_orig - d_para:
+            cat = "another top-level function/class renamed or removed"
+        elif err in ("timeout", "syntax_error"):
+            cat = err
+        else:
+            cat = (err.split(":")[0] or "error").strip()[:60]
+        cats[cat] += 1
+        if len(examples) < n_examples:
+            examples.append((t, cat, err, orig, para))
+    lines = [f"# Why paraphrased code fails ({broken} problems that passed before paraphrasing and fail after)", "",
+             "| reason | problems |", "|---|---|"] + [f"| {c} | {n} |" for c, n in cats.most_common()]
+    for t, cat, err, orig, para in examples:
+        lines += ["", f"## {t}: {cat}", f"test error: `{err}`", "", "original:", "```python", orig.rstrip(), "```",
+                  "", "paraphrased:", "```python", para.rstrip(), "```"]
+    path.write_text("\n".join(lines) + "\n")
+    print(f"\nparaphrase broke {broken} previously passing negatives; reasons:")
+    for c, n in cats.most_common(8):
+        print(f"  {n:4d}  {c}")
+    print(f"examples: {path}\n")
 
 
 def para_prompt_version():
