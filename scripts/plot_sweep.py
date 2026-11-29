@@ -191,7 +191,7 @@ def main():
             for xi, yi, xei, (ylo, yhi) in zip(x, y, xe, zip(*[[yi - d for yi, d in zip(y, ye[0])],
                                                                [yi + d for yi, d in zip(y, ye[1])]])):
                 segs += [((xi - xei, yi), (xi + xei, yi)), ((xi, ylo), (xi, yhi))]   # error bars
-            labels.append((st["label"], x[-1], y[-1], 7.5, TEXT, True))   # series name at strongest setting
+            labels.append((st["label"], x[0], y[0], 7.5, TEXT, True))     # series name at the gentlest setting, where curves separate
             labels += [(f"δ={float(r['delta']):g}", xi, yi, 6.5, TEXT2, False) for xi, yi, r in zip(x, y, pts)]
             points += list(zip(x, y))
         if base is not None:

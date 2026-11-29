@@ -158,8 +158,9 @@ No watermark & -- & 0.695 & -- & -- & -- & -- & -- & -- & -- \\
 \multirow{2}{*}{\cm} & 4 & 0.565{\scriptsize$\pm$0.033} & $-$0.131 & \multicolumn{5}{c}{0.668\ci{0.64}{0.70} \emph{(identical under all edits)}} & 5/5 \\
  & 5 & 0.508{\scriptsize$\pm$0.013} & $-$0.187 & \multicolumn{5}{c}{0.732\ci{0.70}{0.76} \emph{(identical under all edits)}} & 5/5 \\
 \midrule
-\multirow{2}{*}{\cm{} + body rule} & 4 & 0.622{\scriptsize$\pm$0.030} & $-$0.073 & \multicolumn{5}{c}{0.630\ci{0.60}{0.66} \emph{(identical under all edits)}} & 4/5 \\
+\multirow{3}{*}{\cm{} + body rule} & 4 & 0.622{\scriptsize$\pm$0.030} & $-$0.073 & \multicolumn{5}{c}{0.630\ci{0.60}{0.66} \emph{(identical under all edits)}} & 4/5 \\
  & 5 & 0.561{\scriptsize$\pm$0.015} & $-$0.134 & \multicolumn{5}{c}{0.690\ci{0.66}{0.72} \emph{(identical under all edits)}} & 5/5 \\
+ & 6 & 0.480{\scriptsize$\pm$0.022} & $-$0.215 & \multicolumn{5}{c}{0.756\ci{0.73}{0.78} \emph{(identical under all edits)}} & 5/5 \\
 \midrule
 \multirow{3}{*}{KGW} & 1 & 0.669{\scriptsize$\pm$0.031} & $-$0.026 & 0.588\ci{.56}{.62} & 0.569\ci{.54}{.60} & 0.584\ci{.55}{.61} & 0.565\ci{.54}{.59} & 0.531\ci{.51}{.56} & 0/5 \\
  & 2 & 0.596{\scriptsize$\pm$0.018} & $-$0.099 & 0.704\ci{.68}{.73} & 0.664\ci{.64}{.69} & 0.688\ci{.66}{.71} & 0.651\ci{.63}{.68} & 0.567\ci{.54}{.59} & 4/5 \\
@@ -172,7 +173,7 @@ No watermark & -- & 0.695 & -- & -- & -- & -- & -- & -- & -- \\
 
 \subsection{Detection--functionality trade-off}
 
-Figure~\ref{fig:tradeoff} and Table~\ref{tab:results} summarise the main results. Because of the canonical representation, \cm's AUROC is identical on clean code and after every edit, for every $\delta$ and every key. KGW degrades with each edit, and most when the edits are combined: at $\delta{=}2$, its AUROC falls from 0.704 on clean code to 0.567 after all three. On unedited code, KGW at strong bias is the most detectable configuration (0.818 at $\delta{=}3$), but at a large cost in correctness (Pass@1 0.476, $-0.22$).
+Figure~\ref{fig:tradeoff} and Table~\ref{tab:results} summarise the main results. Because of the canonical representation, \cm's AUROC is identical on clean code and after every edit, for every $\delta$ and every key. KGW degrades with each edit, and most when the edits are combined: at $\delta{=}2$, its AUROC falls from 0.704 on clean code to 0.567 after all three. On unedited code, KGW at strong bias is the most detectable configuration (0.818 at $\delta{=}3$), but at a large cost in correctness (Pass@1 0.476, $-0.22$). At the same Pass@1, \cm{} with the body-start rule at $\delta{=}6$ (Pass@1 0.480) reaches 0.756 on clean code and keeps exactly that value after every edit, whereas KGW at $\delta{=}3$ falls to 0.611 after the combined edits.
 
 Every watermark costs functionality. Except for KGW at $\delta{=}1$, which is nearly undetectable, Pass@1 drops significantly for most keys. The body-start rule recovers a substantial part of \cm's loss (\S\ref{sec:ablations}).
 
@@ -207,6 +208,11 @@ Table~\ref{tab:compare} pairs each \cm{} setting with the KGW setting of closest
 \end{itemize}
 Without the rule, \cm{} at $\delta{=}4$ against KGW at $\delta{=}2$ gives the same pattern: a tie on clean code and on single edits, and +0.101 after combined edits. The finding replicated an earlier, independent sweep with three different keys and without common random numbers (+0.112 after combined edits, $p_{\text{Holm}}{=}0.02$; Appendix~\ref{app:earlier}).
 
+% TODO: add the row "\cm{}+rule $\delta$=6 vs KGW $\delta$=3" to Table~\ref{tab:compare} from
+% python scripts/compare.py --sweep outputs/sweep_v2_body  (auto-pairing now matches delta 6 with KGW delta 3)
+% and replace the bracketed estimates below with the paired CIs and p-values.
+At the strongest matched pair, \cm{}+rule at $\delta{=}6$ against KGW at $\delta{=}3$ (Pass@1 0.480 vs.\ 0.476), the same picture holds: by eye, KGW is ahead on clean code (0.818 vs.\ 0.756) and slightly ahead after \texttt{black} or comment stripping, the two tie after renaming (0.747 vs.\ 0.756), and \cm{} leads after combined edits (0.611 vs.\ 0.756). \textbf{[TODO: paired CIs]}
+
 The other pairings show where KGW is stronger. At strong bias (\cm{} $\delta{=}5$ vs.\ KGW $\delta{=}3$), KGW is significantly more detectable on clean code ($-0.086$) and after comment stripping ($-0.057$), although \cm{} again wins after combined edits (+0.121). A single edit therefore only dents a token-level watermark. The canonical representation pays off when edits accumulate, which is the typical fate of code that is copied, reformatted and refactored.
 
 \subsection{Robustness to LLM paraphrasing}
@@ -220,7 +226,7 @@ We paraphrase each watermarked program and each unwatermarked negative with Llam
 \label{sec:ablations}
 
 \paragraph{Body-start rule.}
-Paired against the same $\delta$ without the rule, the rule raises Pass@1 by +0.057 [+0.026, +0.089] at $\delta{=}4$ and by +0.052 [+0.022, +0.084] at $\delta{=}5$, and lowers AUROC by 0.038 and 0.042 respectively (all $p_{\text{Holm}} \le 0.01$). At matched Pass@1, however, the rule gives the better curve: \cm{}+rule at $\delta{=}5$ reaches AUROC 0.690 at Pass@1 0.561, against 0.668 at 0.565 for \cm{} at $\delta{=}4$ without the rule. % TODO: cite the paired test canonmark:5@sweep_v2_body vs canonmark:4@sweep_v2 if you run it.
+Paired against the same $\delta$ without the rule, the rule raises Pass@1 by +0.057 [+0.026, +0.089] at $\delta{=}4$ and by +0.052 [+0.022, +0.084] at $\delta{=}5$, and lowers AUROC by 0.038 and 0.042 respectively (all $p_{\text{Holm}} \le 0.01$). At matched Pass@1, however, the rule never hurts the trade-off and helps at higher Pass@1 (Figure~\ref{fig:tradeoff}): \cm{}+rule at $\delta{=}5$ reaches AUROC 0.690 at Pass@1 0.561, against 0.668 at 0.565 for \cm{} at $\delta{=}4$ without the rule; at Pass@1 $\approx$ 0.51 the two curves coincide (0.732 for \cm{} at $\delta{=}5$ vs.\ $\approx$0.73 interpolated between \cm{}+rule at $\delta{=}5$ and $\delta{=}6$). % TODO: cite the paired test canonmark:5@sweep_v2_body vs canonmark:4@sweep_v2 if you run it.
 
 \paragraph{Switch training.}
 In a separate three-key sweep we compared three switches: entropy label on MBPP reference solutions, entropy label on the model's own code, and flippable label on the model's own code. None of the paired differences was significant ($|\Delta\text{AUROC}| \le 0.014$, $|\Delta\text{Pass@1}| \le 0.022$, all $p_{\text{Holm}}=1.0$). Training on the model's own code raised the switch's validation AUROC (0.78$\to$0.84) and the mean $z$ of watermarked code (0.69$\to$0.90 at $\delta{=}5$), but not the single-function AUROC, which is limited by capacity (\S\ref{sec:analysis}). The flippable switch was the most stable across keys (sd of AUROC 0.014 vs.\ 0.034).
@@ -299,7 +305,7 @@ An earlier sweep used three keys, per-run seeding and an entropy-labelled switch
 \section{Reproducibility}
 \label{app:repro}
 Code, tests and exact commands: \url{https://github.com/saurabhima/CanonMark} (README). % VERIFY repository visibility/URL
-Hyperparameters: $\gamma{=}0.5$, $k{=}3$, top-40 candidates, $\delta \in \{4,5\}$ (\cm), $\delta \in \{1,2,3\}$ (KGW), temperature 0.2, top-$p$ 0.95, 512 new tokens, seed 42 with per-problem re-seeding, keys \texttt{key-a}\ldots\texttt{key-e}. Switch: two-layer MLP (64-dim embeddings, 256 hidden units), trained with AdamW for up to 40 epochs on the flippable label ($\delta{=}5$), keeping the best validation epoch.
+Hyperparameters: $\gamma{=}0.5$, $k{=}3$, top-40 candidates, $\delta \in \{4,5\}$ (\cm) and $\{4,5,6\}$ (\cm{} + body rule), $\delta \in \{1,2,3\}$ (KGW), temperature 0.2, top-$p$ 0.95, 512 new tokens, seed 42 with per-problem re-seeding, keys \texttt{key-a}\ldots\texttt{key-e}. Switch: two-layer MLP (64-dim embeddings, 256 hidden units), trained with AdamW for up to 40 epochs on the flippable label ($\delta{=}5$), keeping the best validation epoch.
 % TODO: hardware and run time.
 
 \end{document}
