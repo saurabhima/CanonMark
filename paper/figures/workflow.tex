@@ -1,0 +1,67 @@
+% Workflow of CanonMark (TikZ). Included from main.tex with \input{figures/workflow}.
+% Top lane: generation (one decoding step, repeated). Bottom lane: detection.
+% Middle: components shared by both lanes; badges C, S, K mark where each is used.
+\begin{figure*}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\hyphenpenalty=10000\exhyphenpenalty=10000%
+\begin{tikzpicture}[
+  font=\footnotesize, >=stealth,
+  box/.style={draw, rounded corners=2pt, line width=0.6pt, minimum height=1.15cm,
+              text width=2.4cm, align=center, inner sep=3pt},
+  gen/.style={box, fill=cmGenFill, draw=cmGenLine},
+  det/.style={box, fill=cmDetFill, draw=cmDetLine},
+  shared/.style={box, fill=white, draw=cmDark},
+  edit/.style={box, fill=white, draw=cmDetLine, dashed},
+  badge/.style={circle, fill=cmDark, text=white, font=\scriptsize\bfseries,
+                inner sep=0pt, minimum size=3.8mm},
+  flow/.style={->, line width=0.8pt, cmDark},
+  lane/.style={rotate=90, font=\footnotesize\bfseries, align=center},
+]
+% ---------------- generation lane (left to right)
+\node[gen] (g1) at (0,4.6)     {Code LLM (frozen):\\ next-token logits};
+\node[gen] (g2) at (2.9,4.6)  {Top-40\\ candidate tokens};
+\node[gen] (g3) at (5.8,4.6)   {Re-lex the line:\\ new carrier $\ell$,\\ context $c$};
+\node[gen] (g4) at (8.7,4.6)  {Switch on at $c$\\ and $\ell$ green?};
+\node[gen] (g5) at (11.6,4.6)  {If yes: logit $+\delta$;\\ sample a token};
+\node[gen] (g6) at (14.5,4.6) {Watermarked\\ code};
+\foreach \a/\b in {g1/g2, g2/g3, g3/g4, g4/g5, g5/g6} \draw[flow] (\a) -- (\b);
+\draw[flow] (g5.north) -- ++(0,0.45) -| node[pos=0.25, above, font=\scriptsize] {append token, next decoding step} (g1.north);
+
+% ---------------- shared components and the edit channel
+\node[shared] (train) at (0,2.3)    {Offline: switch\\ trained on own\\ MBPP code};
+\node[shared] (S)     at (2.9,2.3) {Learned switch\\ (MLP over $c$)};
+\node[shared] (C)     at (5.8,2.3)  {Canonicaliser\\ + body-start\\ rule};
+\node[shared] (K)     at (8.7,2.3) {Secret key $K$\\ (HMAC-SHA256)};
+\node[edit]   (E)     at (14.5,2.3) {Edits: \texttt{black},\\ strip comments,\\ rename locals};
+\node[font=\scriptsize\itshape, text=cmDetLine, text width=2.5cm, align=center] at (11.6,2.3)
+     {Edits change raw tokens, not the canonical stream $\Rightarrow$ same $z$};
+\draw[flow] (train) -- (S);
+\draw[flow] (g6) -- (E);
+\begin{scope}[on background layer]
+  \node[draw=cmDetLine, dashed, rounded corners=4pt, fit=(S)(C)(K), inner sep=5pt,
+        label={[font=\scriptsize, text=cmDetLine]above:shared by generation and detection}] {};
+\end{scope}
+
+% ---------------- detection lane (right to left)
+\node[det] (d1) at (14.5,0) {Suspect code\\ (possibly edited)};
+\node[det] (d2) at (11.6,0)  {Canonical\\ lexeme stream};
+\node[det] (d3) at (8.7,0)  {Carriers with switch on;\\ unique $(c,\ell)$ pairs};
+\node[det] (d4) at (5.8,0)   {Count green:\\ \mbox{$\mathrm{HMAC}_K(c\|\ell){<}\gamma$}};
+\node[det] (d5) at (2.9,0)  {One-proportion\\ $z$-test};
+\node[det] (d6) at (0,0)     {$z>\tau$\\ $\Rightarrow$ watermarked};
+\foreach \a/\b in {d1/d2, d2/d3, d3/d4, d4/d5, d5/d6} \draw[flow] (\a) -- (\b);
+\draw[flow] (E) -- (d1);
+
+% ---------------- badges: where each shared component is used
+\foreach \n/\l in {g3/C, g4/S, d2/C, d3/S, d4/K, S/S, C/C, K/K}
+  \node[badge] at ([xshift=-1mm, yshift=-0.5mm]\n.north east) {\l};
+\node[badge] at ([xshift=-5.6mm, yshift=-0.5mm]g4.north east) {K};
+
+% ---------------- lane labels
+\node[lane, text=cmGenLine] at (-1.85,4.6) {Generation\\[-1pt] {\scriptsize\mdseries each step}};
+\node[lane, text=cmDetLine] at (-1.85,0)   {Detection\\[-1pt] {\scriptsize\mdseries code + key}};
+\end{tikzpicture}}
+\caption{Workflow of \cm. \emph{Top}: at each decoding step, the logits processor re-lexes the current line for each of the top-40 candidate tokens and adds $\delta$ to a candidate whose first new carrier lexeme $\ell$ is green in its canonical context $c$, where the switch is on. \emph{Bottom}: the detector canonicalises the code, keeps the carriers where the switch is on, counts each distinct $(c,\ell)$ pair once and applies a $z$-test; it needs neither the LLM nor the prompt. \emph{Middle}: components shared by both paths; badges mark where the canonicaliser (C), switch (S) and key (K) are used. Formatting, comment stripping and renaming change the raw tokens but not the canonical stream, so $z$ is unchanged.}
+\label{fig:workflow}
+\end{figure*}

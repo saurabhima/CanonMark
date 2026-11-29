@@ -18,6 +18,11 @@
 \usepackage{multirow}
 \usepackage{makecell}
 \usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{fit,backgrounds}
+\definecolor{cmGenFill}{HTML}{FDE6DA}\definecolor{cmGenLine}{HTML}{F47230}
+\definecolor{cmDetFill}{HTML}{F2F3F5}\definecolor{cmDetLine}{HTML}{5A6272}
+\definecolor{cmDark}{HTML}{1C1F26}
 
 \newcommand{\cm}{\textsc{CanonMark}}
 \newcommand{\ci}[2]{{\scriptsize\,[#1,\,#2]}}
@@ -71,7 +76,9 @@ Post-hoc schemes rewrite finished code. \citet{choi2026multichannel} embed a 24-
 \section{Method}
 \label{sec:method}
 
-\cm{} keeps the LLM frozen and modifies its logits during decoding. Detection needs only the code, the secret key and a small switch network, not the LLM or the prompt.
+\cm{} keeps the LLM frozen and modifies its logits during decoding. Detection needs only the code, the secret key and a small switch network, not the LLM or the prompt (Figure~\ref{fig:workflow}).
+
+\input{figures/workflow}
 
 \subsection{Canonical lexeme stream}
 \label{sec:canon}
